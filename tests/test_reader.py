@@ -35,7 +35,7 @@ def test_uid_from_failed_response():
 def test_card_on_and_off_carry_the_uid():
     events = []
     tracker = CardTracker(lambda card: card.uid, events.append)
-    card = FakeCard("ACR1252 PICC", "04AA")
+    card = FakeCard("ACR1552 PICC", "04AA")
     tracker.update([card], [])
     tracker.update([], [card])
     assert events == [CardOn("04AA"), CardOff("04AA")]
@@ -68,13 +68,13 @@ def test_reader_tracker_reports_presence_and_switches_buzzer_off():
     events, buzzer_off = [], []
     tracker = ReaderTracker(buzzer_off.append, events.append)
 
-    tracker.update(["ACR1252 PICC", "ACR1252 SAM"], [])
+    tracker.update(["ACR1552 PICC", "ACR1552 SAM"], [])
     assert tracker.present
-    assert buzzer_off == ["ACR1252 PICC", "ACR1252 SAM"]
+    assert buzzer_off == ["ACR1552 PICC", "ACR1552 SAM"]
 
-    tracker.update([], ["ACR1252 PICC", "ACR1252 SAM"])
-    tracker.update(["ACR1252 PICC"], [])  # replug: buzzer off again
-    assert buzzer_off[-1] == "ACR1252 PICC"
+    tracker.update([], ["ACR1552 PICC", "ACR1552 SAM"])
+    tracker.update(["ACR1552 PICC"], [])  # replug: buzzer off again
+    assert buzzer_off[-1] == "ACR1552 PICC"
     assert events == [ReaderStatus(True), ReaderStatus(False), ReaderStatus(True)]
 
 
@@ -84,19 +84,20 @@ def test_buzzer_failure_does_not_break_the_tracker():
 
     events = []
     tracker = ReaderTracker(fail, events.append)
-    tracker.update(["ACR1252 SAM"], [])
+    tracker.update(["ACR1552 SAM"], [])
     assert events == [ReaderStatus(True)]
 
 
-def test_switch_buzzer_off_clears_only_the_buzzer_bit():
+def test_switch_buzzer_off_clears_only_the_buzzer_bits():
     sent = []
 
     def control(command):
         sent.append(command)
-        return [0xE1, 0x00, 0x00, 0x00, 0x01, 0x8F] if command == READ_PICC_BEHAVIOUR else []
+        # 6F is the factory default: LEDs plus presence and power-up beeps.
+        return [0xE1, 0x00, 0x00, 0x00, 0x01, 0x6F] if command == READ_PICC_BEHAVIOUR else []
 
     assert switch_buzzer_off(control) is True
-    assert sent == [READ_PICC_BEHAVIOUR, [*WRITE_PICC_BEHAVIOUR, 0x87]]
+    assert sent == [READ_PICC_BEHAVIOUR, [*WRITE_PICC_BEHAVIOUR, 0x47]]
 
 
 def test_switch_buzzer_off_skips_the_write_when_already_off():
@@ -104,7 +105,7 @@ def test_switch_buzzer_off_skips_the_write_when_already_off():
 
     def control(command):
         sent.append(command)
-        return [0xE1, 0x00, 0x00, 0x00, 0x01, 0x87]
+        return [0xE1, 0x00, 0x00, 0x00, 0x01, 0x47]
 
     assert switch_buzzer_off(control) is False
     assert sent == [READ_PICC_BEHAVIOUR]

@@ -28,7 +28,8 @@ async def run() -> None:
     controller = Controller(CardStore(settings.cards_file), music)
     reader = Reader(lambda event: loop.call_soon_threadsafe(events.put_nowait, event))
 
-    runner = web.AppRunner(create_app(music.down_for, lambda: reader.present))
+    # No access log: the Docker healthcheck alone would write a line every 30 s to the SD card.
+    runner = web.AppRunner(create_app(music.down_for, lambda: reader.present), access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", settings.http_port).start()
 

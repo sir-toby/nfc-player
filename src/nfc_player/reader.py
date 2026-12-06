@@ -17,13 +17,14 @@ log = logging.getLogger(__name__)
 
 GET_UID = [0xFF, 0xCA, 0x00, 0x00, 0x00]
 
-# ACR1252U escape commands (vendor API, "LED and buzzer behaviour for the PICC interface").
-# Bit 3 of the behaviour byte is the buzzer on card insertion/removal; the other bits are LEDs,
-# so the current value is read back and only that bit is cleared.
+# ACR1552U escape commands "Get/Set UI Behaviour" (REF-ACR1552U-Series 1.09, 6.2.9-6.2.10).
+# Bits 3, 4, 5 are the buzzer on card presence, card removal and power-up; the other bits are
+# LEDs, so the current value is read back and only the buzzer bits are cleared. The reader
+# stores the setting, hence no write when it is already off.
 # Needs ifdDriverOptions=0x0001 in libccid's Info.plist (set in the image).
 READ_PICC_BEHAVIOUR = [0xE0, 0x00, 0x00, 0x21, 0x00]
 WRITE_PICC_BEHAVIOUR = [0xE0, 0x00, 0x00, 0x21, 0x01]
-BUZZER_ON_CARD_EVENT = 0x08
+BUZZER_BITS = 0x38
 ESCAPE_CONTROL_CODE = 3500  # IOCTL_CCID_ESCAPE = SCARD_CTL_CODE(3500)
 
 
@@ -66,7 +67,7 @@ def switch_buzzer_off(control: Callable[[list[int]], list[int]]) -> bool:
     if len(response) < 6 or response[0] != 0xE1:
         raise ReaderError(f"unexpected answer to READ_PICC_BEHAVIOUR: {bytes(response).hex()}")
     current = response[-1]
-    wanted = current & ~BUZZER_ON_CARD_EVENT
+    wanted = current & ~BUZZER_BITS
     if wanted == current:
         return False
     control([*WRITE_PICC_BEHAVIOUR, wanted])
@@ -124,7 +125,7 @@ class ReaderTracker:
             try:
                 self._buzzer_off(reader)
             except Exception as err:  # noqa: BLE001
-                # An ACR1252U shows up as two readers (PICC and SAM); one of them may refuse.
+                # A reader with a SAM slot shows up twice; the SAM side refuses UI commands.
                 log.debug("buzzer-off failed on %s: %s", reader, err)
         if self.present != before:
             self._emit(ReaderStatus(self.present))

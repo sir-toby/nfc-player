@@ -14,7 +14,7 @@ One `asyncio` process (`src/nfc_player/`):
 
 | Module | Job |
 |---|---|
-| `reader.py` | pyscard's `CardMonitor` + `ReaderMonitor` (threads) → `CardOn` / `CardOff` / `ReaderStatus` events. Reads only the UID (`FF CA 00 00 00`); switches the ACR1252U buzzer off on every reader that appears |
+| `reader.py` | pyscard's `CardMonitor` + `ReaderMonitor` (threads) → `CardOn` / `CardOff` / `ReaderStatus` events. Reads only the UID (`FF CA 00 00 00`); switches the ACR1552U buzzer off on every reader that appears |
 | `cards.py` | `/data/cards.yaml`: UID → `type`, `uri`, `name`, `label`. Re-read when its mtime changes |
 | `player.py` | What an event does: card on → `play_media(replace)`, card off → stop, unknown card → log only |
 | `music.py` | The MA WebSocket, reconnected with backoff |
@@ -71,7 +71,7 @@ pyscard is not needed for the tests: `reader.py` imports it only in `Reader.star
 
 ## To verify on the hardware
 
-- [ ] The buzzer-off escape command (`E0 00 00 21 01 <behaviour>`, bit 3 cleared). From ACS's ACR1252U API; not yet tried on the device.
+- [ ] The buzzer-off escape command (`E0 00 00 21 01 <behaviour>`, bits 3–5 cleared). From ACS's [ACR1552U reference manual](https://www.acs.com.hk/en/download-manual/13474/REF-ACR1552U-Series-1.09.pdf) 1.09, 6.2.10; not yet tried on the device.
 - [ ] The beep stays off after a replug (the service re-sends it whenever the reader appears).
 - [ ] Removal latency (estimated 0.25–0.9 s).
 - [ ] Replugging the reader keeps cards working without a container restart.
