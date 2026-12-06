@@ -1,0 +1,9 @@
+# Copy to /data/cards.yaml. UIDs: as logged by "unknown card <UID>" when a card is placed.
+# Types: playlist, album, track, audiobook, radio. URIs as Music Assistant names them.
+version: 1
+cards:
+  04A1B2C3D4E580:
+    type: playlist
+    uri: library://playlist/12
+    name: Kinderlieder
+    label: Blauer Elefant
