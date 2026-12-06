@@ -48,10 +48,15 @@ class MusicAssistant:
         self._wall_clock = wall_clock
         self._client: Any = None
         self._down_since: float | None = clock()
+        self._connected = asyncio.Event()
 
     @property
     def connected(self) -> bool:
         return self._client is not None
+
+    async def wait_connected(self) -> None:
+        """Return once connected; at once if already connected."""
+        await self._connected.wait()
 
     def down_for(self) -> float:
         """Seconds since the connection was lost (or since start); 0 while connected."""
@@ -78,6 +83,11 @@ class MusicAssistant:
     async def stop(self) -> None:
         client = self._require_client()
         await client.player_queues.stop(self.player_id)
+
+    def playing(self, uri: str) -> bool:
+        """Whether the queue is playing `uri` right now, e.g. still from before a restart."""
+        queue = self._require_client().player_queues.get(self.player_id)
+        return queue is not None and queue.state == PlaybackState.PLAYING and _plays(queue, uri)
 
     def position(self, uri: str) -> Position | None:
         """Where the queue is in `uri`, from the client's cached queue state.
@@ -133,6 +143,7 @@ class MusicAssistant:
 
             got_connected = True
             self._client, self._down_since = client, None
+            self._connected.set()
             log.info("connected to Music Assistant at %s", self._url)
             if client.players.get(self.player_id) is None:
                 log.error("MA_PLAYER_ID %s is not a player in Music Assistant", self.player_id)
@@ -147,6 +158,7 @@ class MusicAssistant:
             listen.cancel()
             if self._client is client or self._down_since is None:
                 self._client, self._down_since = None, self._clock()
+                self._connected.clear()
             with contextlib.suppress(Exception):
                 await client.disconnect()
         return got_connected

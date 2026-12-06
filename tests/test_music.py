@@ -83,12 +83,34 @@ async def test_connected_client_plays_and_stops_on_the_player_queue():
     assert not ma.connected and client.disconnected
 
 
+async def test_wait_connected_blocks_while_down_and_resolves_on_connect():
+    client = FakeClient()
+    ma = MusicAssistant("ws://ma/ws", "token", "pi4", client_factory=lambda *a: client)
+    waiter = asyncio.create_task(ma.wait_connected())
+    await asyncio.sleep(0)
+    assert not waiter.done()
+
+    task = asyncio.create_task(ma._connect_once(None))
+    async with asyncio.timeout(1):
+        await waiter
+    await ma.wait_connected()  # returns at once while connected
+
+    client.closed.set()
+    await task
+    waiter = asyncio.create_task(ma.wait_connected())
+    await asyncio.sleep(0)
+    assert not waiter.done()  # blocks again after the connection is lost
+    waiter.cancel()
+
+
 async def test_commands_without_connection_raise():
     ma = MusicAssistant("ws://ma/ws", "token", "pi4", client_factory=lambda *a: FakeClient())
     with pytest.raises(NotConnectedError):
         await ma.play("library://playlist/12")
     with pytest.raises(NotConnectedError):
         ma.position("library://playlist/12")
+    with pytest.raises(NotConnectedError):
+        ma.playing("library://playlist/12")
 
 
 # Resume: the queue state the client caches, and the commands that land on a position
@@ -244,3 +266,20 @@ async def test_health(down_for, reader, status, body):
         response = await client.get("/health")
         assert response.status == status
         assert await response.json() == body
+
+
+@pytest.mark.parametrize(
+    ("state", "uri", "expected"),
+    [
+        (queue(state=PlaybackState.PLAYING), "library://playlist/12", True),
+        (queue(state=PlaybackState.PAUSED), "library://playlist/12", False),
+        (queue(state=PlaybackState.PLAYING, sources=[]), "library://playlist/12", False),
+        (queue(state=PlaybackState.PLAYING), "library://album/3", False),
+        (None, "library://playlist/12", False),
+    ],
+)
+def test_playing_means_playing_the_cards_content(state, uri, expected):
+    client = FakeClient()
+    if state is not None:
+        client.queues["pi4"] = state
+    assert connected_ma(client).playing(uri) is expected

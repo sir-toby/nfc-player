@@ -50,17 +50,24 @@ async def run() -> None:
         log.info("nfc-player running, target player %s", settings.ma_player_id)
 
         async def consume() -> None:
+            # A card already on the reader is reported at once, before MA is connected; held
+            # back here, its event plays (or adopts) as soon as the connection is up.
             while True:
-                await controller.handle(await events.get())
+                event = await events.get()
+                await music.wait_connected()
+                await controller.handle(event)
 
         consumer = asyncio.create_task(consume())
         await stop.wait()
         log.info("shutting down")
         reader.stop()
-        for task in (consumer, ma_task):
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        consumer.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await consumer
+        await controller.shutdown()  # needs MA, so before the connection goes
+        ma_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await ma_task
     await runner.cleanup()
 
 

@@ -49,6 +49,8 @@ See [`cards.example.yaml`](cards.example.yaml). UIDs are upper-case hex; `04:a1:
 | `audiobook` | Played again; Audiobookshelf keeps the position |
 | `radio` | Played again (live) |
 | Unknown card | Logged only. Not a swap: a pending debounce runs out and stops as usual |
+| Service starts (deploy, restart) with a card on the reader | Card events wait until MA is connected, then run in order. If MA still plays that card's content, it is adopted without a command; otherwise it plays or resumes as usual |
+| Service stops within the debounce | The removal takes effect at once: position saved, then stop |
 
 Resume is `play_media(replace)` followed by `play_index(index, seek_position)`, so the first item may sound for a moment. With shuffle on in MA, the saved index points at a different item.
 

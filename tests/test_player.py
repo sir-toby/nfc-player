@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 
-from nfc_player.cards import Card
+from nfc_player.cards import Card, normalize_uid
 from nfc_player.music import NotConnectedError
 from nfc_player.player import Controller, call_later
 from nfc_player.reader import CardOff, CardOn, ReaderStatus
@@ -20,7 +20,7 @@ class FakeCards:
         self._cards = {card.uid: card for card in cards}
 
     def get(self, uid: str) -> Card | None:
-        return self._cards.get(uid)
+        return self._cards.get(normalize_uid(uid))  # as CardStore does
 
 
 class FakeMusic:
@@ -29,6 +29,7 @@ class FakeMusic:
         self.fail = False
         # What the queue reports per uri; a uri missing here means "queue plays something else".
         self.positions: dict[str, Position] = {}
+        self.now_playing: str | None = None  # uri MA plays without us having asked
 
     async def play(self, uri: str, start: Position | None = None) -> None:
         if self.fail:
@@ -40,6 +41,9 @@ class FakeMusic:
 
     def position(self, uri: str) -> Position | None:
         return self.positions.get(uri)
+
+    def playing(self, uri: str) -> bool:
+        return uri == self.now_playing
 
 
 class FakePositions:
@@ -191,6 +195,62 @@ async def test_unreadable_position_still_stops(caplog):
     await box.scheduler.fire()
     assert box.music.calls[-1] == ("stop",)
     assert "could not read the position" in caplog.text
+
+
+async def test_removal_uid_is_normalized_like_placement():
+    box = Box(ELEPHANT)
+    await box.events(CardOn("04aa"), CardOff("04:aa"))
+    assert box.controller.removal_pending
+
+
+async def test_shutdown_within_the_debounce_saves_and_stops_now():
+    box = Box(ELEPHANT)
+    await box.events(CardOn("04AA"), CardOff("04AA"))
+    box.music.positions["library://playlist/12"] = Position(2, 7.0)
+    await box.controller.shutdown()
+    assert box.music.calls[-1] == ("stop",)
+    assert box.positions.saved["04AA"].position == Position(2, 7.0)
+    assert box.scheduler.timers[-1].cancelled and not box.controller.removal_pending
+    await box.scheduler.timers[-1].callback()  # a late expiry does not stop twice
+    assert box.music.calls.count(("stop",)) == 1
+
+
+async def test_shutdown_with_the_card_on_the_reader_leaves_playback_alone():
+    box = Box(ELEPHANT)
+    await box.events(CardOn("04AA"))
+    await box.controller.shutdown()
+    assert box.music.calls == [("play", "library://playlist/12", None)]
+    assert box.positions.writes == 0
+
+
+# Restart: MA kept playing while the service was down
+
+
+async def test_card_on_while_ma_already_plays_it_is_adopted():
+    saved = CardPosition("library://playlist/12", 3, 61.5, NOW - 60)
+    box = Box(ELEPHANT, **{"04AA": saved})
+    box.music.now_playing = "library://playlist/12"
+    await box.events(CardOn("04AA"))
+    assert box.music.calls == []
+    assert box.controller.current == ELEPHANT
+    await box.events(CardOff("04AA"))
+    assert box.controller.removal_pending  # and from here on it behaves like any card
+
+
+async def test_card_on_while_ma_plays_something_else_plays_the_card():
+    saved = CardPosition("library://playlist/12", 3, 61.5, NOW - 60)
+    box = Box(ELEPHANT, **{"04AA": saved})
+    box.music.now_playing = "library://album/3"
+    await box.events(CardOn("04AA"))
+    assert box.music.calls == [("play", "library://playlist/12", Position(3, 61.5))]
+
+
+async def test_swap_never_adopts():
+    box = Box(ELEPHANT, LION)
+    await box.events(CardOn("04AA"))
+    box.music.now_playing = "library://album/3"  # whatever MA reports, a swap replaces
+    await box.events(CardOn("04CC"))
+    assert box.music.calls[-1] == ("play", "library://album/3", None)
 
 
 # Resume per content type
