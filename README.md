@@ -6,7 +6,7 @@ A Toniebox-style player: put a figure on the box and its music, audiobook or rad
 - **How it runs on the Pi 4:** [stack README](https://github.com/sir-toby/self-host/blob/main/deploy/stacks/nfc-player/README.md).
 - **Work:** [issues](https://github.com/sir-toby/nfc-player/issues), slices under [#1](https://github.com/sir-toby/nfc-player/issues/1).
 
-**Status:** tracer bullet ([#4](https://github.com/sir-toby/nfc-player/issues/4)): card on plays, card off stops. No debounce, resume, buttons or link page yet.
+**Status:** card on plays, card off stops after a debounce, music resumes per card ([#6](https://github.com/sir-toby/nfc-player/issues/6)). No buttons or link page yet.
 
 ## Shape
 
@@ -16,8 +16,9 @@ One `asyncio` process (`src/nfc_player/`):
 |---|---|
 | `reader.py` | pyscard's `CardMonitor` + `ReaderMonitor` (threads) → `CardOn` / `CardOff` / `ReaderStatus` events. Reads only the UID (`FF CA 00 00 00`); switches the ACR1552U buzzer off on every reader that appears |
 | `cards.py` | `/data/cards.yaml`: UID → `type`, `uri`, `name`, `label`. Re-read when its mtime changes |
-| `player.py` | What an event does: card on → `play_media(replace)`, card off → stop, unknown card → log only |
-| `music.py` | The MA WebSocket, reconnected with backoff |
+| `player.py` | What an event does: card on → play or resume, card off → debounce, then save position + stop; different card → swap at once; unknown card → log only |
+| `state.py` | `/data/state.json`: position per music card, written atomically on events only |
+| `music.py` | The MA WebSocket, reconnected with backoff; play/resume, stop, the queue position from the client's cache |
 | `health.py` | `GET /health` on port 8080 |
 
 ## Configuration
@@ -27,7 +28,9 @@ One `asyncio` process (`src/nfc_player/`):
 | `MA_URL` | `ws://192.168.178.95:8095/ws` | Music Assistant WebSocket |
 | `MA_TOKEN` | – (required) | Long-lived token of the dedicated MA user |
 | `MA_PLAYER_ID` | – (required) | The one target player |
-| `NFC_PLAYER_DATA` | `/data` | Holds `cards.yaml` |
+| `NFC_PLAYER_DATA` | `/data` | Holds `cards.yaml` and `state.json` |
+| `CARD_REMOVE_DEBOUNCE_SECONDS` | `2` | A card lifted and put back within this time changes nothing |
+| `RESUME_WINDOW_MINUTES` | `30` | A music card placed again within this time resumes, later it starts over |
 | `HTTP_PORT` | `8080` | `/health` |
 | `LOG_LEVEL` | `INFO` | |
 | `INPUT_GID` | – | Host `input` gid, joined by the service (entrypoint) |
@@ -35,6 +38,32 @@ One `asyncio` process (`src/nfc_player/`):
 ## cards.yaml
 
 See [`cards.example.yaml`](cards.example.yaml). UIDs are upper-case hex; `04:a1:…` is accepted too. A card placed but not listed logs `unknown card <UID>`, which is the way to find a new card's UID. An invalid file keeps the last good mapping and logs the error.
+
+## What a card does
+
+| | |
+|---|---|
+| Card lifted | Playback continues for `CARD_REMOVE_DEBOUNCE_SECONDS`. Back in time: nothing happens. Otherwise: position saved (music only), then stop |
+| Other linked card placed meanwhile | Swap at once: the old card's position is saved, the new card plays |
+| Music (`playlist`, `album`, `track`) | Last played less than `RESUME_WINDOW_MINUTES` ago: same queue item and second. Otherwise from the start |
+| `audiobook` | Played again; Audiobookshelf keeps the position |
+| `radio` | Played again (live) |
+| Unknown card | Logged only. Not a swap: a pending debounce runs out and stops as usual |
+
+Resume is `play_media(replace)` followed by `play_index(index, seek_position)`, so the first item may sound for a moment. With shuffle on in MA, the saved index points at a different item.
+
+## state.json
+
+Written by the service only, next to `cards.yaml`; no need to edit it. Format and rules in [`state.py`](src/nfc_player/state.py):
+
+```json
+{"version": 1, "positions": {"04A1B2C3D4E580": {"uri": "library://playlist/12", "index": 3, "elapsed": 61.5, "played_at": 1796572800.0}}}
+```
+
+- Written only when a card leaves for good or is swapped, never periodically (SD card), and atomically (temp file + `os.replace`).
+- If the queue no longer plays the card's content at that moment (changed in the MA app), the last saved position is kept.
+- A position whose `uri` differs from the card's current `uri` in `cards.yaml` is ignored.
+- A missing or invalid file means "no positions" and is logged; the next save rewrites it.
 
 ## Health
 

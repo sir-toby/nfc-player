@@ -15,6 +15,7 @@ from .health import create_app
 from .music import MusicAssistant
 from .player import Controller
 from .reader import Event, Reader
+from .state import PositionStore
 
 log = logging.getLogger("nfc_player")
 
@@ -25,7 +26,13 @@ async def run() -> None:
     events: asyncio.Queue[Event] = asyncio.Queue()
 
     music = MusicAssistant(settings.ma_url, settings.ma_token, settings.ma_player_id)
-    controller = Controller(CardStore(settings.cards_file), music)
+    controller = Controller(
+        CardStore(settings.cards_file),
+        music,
+        PositionStore(settings.state_file),
+        debounce=settings.card_remove_debounce_seconds,
+        resume_window=settings.resume_window_minutes * 60,
+    )
     reader = Reader(lambda event: loop.call_soon_threadsafe(events.put_nowait, event))
 
     # No access log: the Docker healthcheck alone would write a line every 30 s to the SD card.

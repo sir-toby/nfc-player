@@ -3,10 +3,15 @@ from types import SimpleNamespace
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
+from music_assistant_models.enums import MediaType, PlaybackState
 from music_assistant_models.errors import AuthenticationFailed
+from music_assistant_models.media_items import ItemMapping, Track
+from music_assistant_models.player_queue import PlayerQueue
+from music_assistant_models.queue_item import QueueItem, QueueItemOrigin
 
 from nfc_player.health import create_app
 from nfc_player.music import MusicAssistant, NotConnectedError
+from nfc_player.state import Position
 
 
 class FakeClock:
@@ -26,7 +31,13 @@ class FakeClient:
         self.disconnected = False
         self.calls: list[tuple] = []
         self.players = SimpleNamespace(get=lambda pid: object() if pid in players else None)
-        self.player_queues = SimpleNamespace(play_media=self._play_media, stop=self._stop)
+        self.queues: dict[str, PlayerQueue] = {}
+        self.player_queues = SimpleNamespace(
+            play_media=self._play_media,
+            play_index=self._play_index,
+            stop=self._stop,
+            get=self.queues.get,
+        )
 
     async def start_listening(self, ready: asyncio.Event) -> None:
         if self.error:
@@ -39,6 +50,9 @@ class FakeClient:
 
     async def _play_media(self, queue_id, media, option):
         self.calls.append(("play_media", queue_id, media, option.value))
+
+    async def _play_index(self, queue_id, index, seek_position=0):
+        self.calls.append(("play_index", queue_id, index, seek_position))
 
     async def _stop(self, queue_id):
         self.calls.append(("stop", queue_id))
@@ -73,6 +87,109 @@ async def test_commands_without_connection_raise():
     ma = MusicAssistant("ws://ma/ws", "token", "pi4", client_factory=lambda *a: FakeClient())
     with pytest.raises(NotConnectedError):
         await ma.play("library://playlist/12")
+    with pytest.raises(NotConnectedError):
+        ma.position("library://playlist/12")
+
+
+# Resume: the queue state the client caches, and the commands that land on a position
+
+PLAYLIST = ItemMapping(item_id="12", provider="library", name="K", media_type=MediaType.PLAYLIST)
+WALL = 1_800_000_000.0
+
+
+def queue(**fields) -> PlayerQueue:
+    defaults = {
+        "queue_id": "pi4",
+        "active": True,
+        "display_name": "Box",
+        "available": True,
+        "items": 12,
+        "current_index": 3,
+        "elapsed_time": 60.0,
+        "elapsed_time_last_updated": WALL,
+        "state": PlaybackState.PAUSED,
+        "sources": [PLAYLIST],
+        "current_item": QueueItem(queue_id="pi4", queue_item_id="q3", name="Lied", duration=200),
+    }
+    return PlayerQueue(**(defaults | fields))
+
+
+def connected_ma(client: FakeClient, wall: float = WALL) -> MusicAssistant:
+    ma = MusicAssistant("ws://ma/ws", "t", "pi4", client_factory=lambda *a: client)
+    ma._client, ma._down_since, ma._wall_clock = client, None, lambda: wall
+    return ma
+
+
+async def test_resume_replaces_the_queue_then_jumps_to_index_and_second():
+    client = FakeClient()
+    ma = connected_ma(client)
+    await ma.play("library://playlist/12", Position(3, 61.7))
+    assert client.calls == [
+        ("play_media", "pi4", "library://playlist/12", "replace"),
+        ("play_index", "pi4", 3, 61),
+    ]
+
+
+@pytest.mark.parametrize("start", [None, Position(0, 0.4)])
+async def test_play_from_the_start_is_one_command(start):
+    client = FakeClient()
+    await connected_ma(client).play("library://album/3", start)
+    assert client.calls == [("play_media", "pi4", "library://album/3", "replace")]
+
+
+def test_position_of_a_paused_queue_is_the_cached_one():
+    client = FakeClient()
+    client.queues["pi4"] = queue()
+    assert connected_ma(client, WALL + 500).position("library://playlist/12") == Position(3, 60.0)
+
+
+def test_position_while_playing_adds_the_time_since_the_last_update():
+    client = FakeClient()
+    client.queues["pi4"] = queue(state=PlaybackState.PLAYING)
+    assert connected_ma(client, WALL + 4.5).position("library://playlist/12") == Position(3, 64.5)
+
+
+def test_position_never_runs_past_the_item():
+    client = FakeClient()
+    client.queues["pi4"] = queue(state=PlaybackState.PLAYING)
+    assert connected_ma(client, WALL + 900).position("library://playlist/12") == Position(3, 200)
+
+
+def test_finished_queue_resumes_from_the_start():
+    client = FakeClient()
+    client.queues["pi4"] = queue(ended=True, state=PlaybackState.IDLE, current_index=11)
+    assert connected_ma(client).position("library://playlist/12") == Position(0, 0.0)
+
+
+def test_track_card_matches_the_current_item():
+    track = Track(item_id="5", provider="library", name="T", provider_mappings=set())
+    item = QueueItem(queue_id="pi4", queue_item_id="q0", name="T", duration=180, media_item=track)
+    client = FakeClient()
+    client.queues["pi4"] = queue(sources=[], current_index=0, current_item=item)
+    assert connected_ma(client).position("library://track/5") == Position(0, 60.0)
+
+
+def test_album_track_from_a_playlist_queue_matches_by_origin():
+    origin = QueueItemOrigin(container=PLAYLIST)
+    item = QueueItem(queue_id="pi4", queue_item_id="q3", name="L", duration=200, origin=origin)
+    client = FakeClient()
+    client.queues["pi4"] = queue(sources=[], current_item=item)
+    assert connected_ma(client).position("library://playlist/12") == Position(3, 60.0)
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        None,  # no queue for the player
+        queue(sources=[]),  # someone started other content in the MA app
+        queue(current_index=None),  # empty queue
+    ],
+)
+def test_no_position_when_the_queue_does_not_play_the_card(state):
+    client = FakeClient()
+    if state is not None:
+        client.queues["pi4"] = state
+    assert connected_ma(client).position("library://playlist/12") is None
 
 
 async def test_down_time_counts_from_start_and_from_loss():
