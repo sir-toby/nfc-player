@@ -45,20 +45,11 @@ See [`cards.example.yaml`](cards.example.yaml). UIDs are upper-case hex; `04:a1:
 - Debian trixie, `pcscd` + `libccid` + `python3-pyscard` from Debian, the rest in a venv.
 - The entrypoint starts `pcscd --foreground --disable-polkit` as root and the service as uid 1000 (`setpriv`). If either exits, the container exits.
 - `ifdDriverOptions=0x0001` is set in libccid's `Info.plist` at build time, so the buzzer-off escape command is allowed.
-- CI builds the arm64 image on every push. A tag `vX.Y.Z` pushes `ghcr.io/sir-toby/nfc-player:X.Y.Z`. Before 1.0.0, tag `v1.0.0-rc.N`.
+- CI builds the arm64 image on every push. A push to `main` publishes `:latest` and `:<git sha>`; until 1.0.0 the Pi follows `:latest` through Komodo's image poll ([update policy](https://github.com/sir-toby/self-host/blob/main/deploy/stacks/nfc-player/README.md#update-policy)), so **a merge to `main` is a deploy**. A tag `vX.Y.Z` publishes `:X.Y.Z`.
 
-## Running by hand on the Pi
+## Running on the Pi
 
-Until the stack exists ([#5](https://github.com/sir-toby/nfc-player/issues/5)). Host prep first: [blacklist the kernel NFC driver](https://github.com/sir-toby/self-host/blob/main/deploy/stacks/nfc-player/README.md#first-run) and create `/srv/apps/nfc-player/data` owned by `1000:1000`.
-
-```sh
-docker run --rm -it --name nfc-player \
-  -v /dev/bus/usb:/dev/bus/usb --device-cgroup-rule 'c 189:* rmw' \
-  -v /srv/apps/nfc-player/data:/data \
-  -e MA_TOKEN=… -e MA_PLAYER_ID=… \
-  -p 8080:8080 \
-  ghcr.io/sir-toby/nfc-player:1.0.0-rc.1
-```
+Through Komodo only: the stack is [`deploy/stacks/nfc-player`](https://github.com/sir-toby/self-host/tree/main/deploy/stacks/nfc-player) in `sir-toby/self-host`.
 
 ## Development
 
