@@ -7,20 +7,20 @@ from music_assistant_models.media_items import ItemMapping, Radio
 from music_assistant_models.player_queue import PlayerQueue
 from music_assistant_models.queue_item import QueueItem, QueueItemOrigin
 
-from nfc_player.cards import CardStore, parse_cards
 from nfc_player.health import create_app
 from nfc_player.linkpage import PAGE, OnReader, add_link_page, scrub
 from nfc_player.music import NotConnectedError
-from nfc_player.reader import CardOff, CardOn, ReaderStatus
+from nfc_player.reader import ReaderStatus, TagOff, TagOn
+from nfc_player.tags import TagStore, parse_tags
 
 TOKEN = "secret-ma-token-123"
 PLAYLIST = ItemMapping(
     item_id="12", provider="library", name="Kinderlieder", media_type=MediaType.PLAYLIST
 )
 ALBUM = ItemMapping(item_id="3", provider="library", name="Löwenzahn", media_type=MediaType.ALBUM)
-CARDS = """
+TAGS = """
 version: 1
-cards:
+tags:
   04B0B1B2B3B4B5:
     type: radio
     uri: library://radio/3
@@ -68,9 +68,9 @@ class FakeMusic:
 
 @pytest.fixture
 def setup(tmp_path):
-    path = tmp_path / "cards.yaml"
-    path.write_text(CARDS)
-    store = CardStore(path)
+    path = tmp_path / "tags.yaml"
+    path.write_text(TAGS)
+    store = TagStore(path)
     music = FakeMusic(ma_queue(), [from_playlist()] * 12)
     on_reader = OnReader()
     app = create_app(lambda: 0.0, lambda: True)
@@ -105,12 +105,12 @@ def test_page_is_german_and_uses_html_dialogs():
     assert " onclick=" not in PAGE and " onsubmit=" not in PAGE
 
 
-async def test_state_shows_reader_card_detection_and_raw_queue(client, setup):
+async def test_state_shows_reader_tag_detection_and_raw_queue(client, setup):
     _, _, _, on_reader, _ = setup
-    on_reader.handle(CardOn("04b0b1b2b3b4b5"))
+    on_reader.handle(TagOn("04b0b1b2b3b4b5"))
     body = await (await client.get("/api/state")).json()
     assert body["on_reader"]["uid"] == "04B0B1B2B3B4B5"
-    assert body["on_reader"]["card"]["label"] == "Red radio"
+    assert body["on_reader"]["tag"]["label"] == "Red radio"
     assert body["detection"] == {
         "linkable": True,
         "type": "playlist",
@@ -123,7 +123,7 @@ async def test_state_shows_reader_card_detection_and_raw_queue(client, setup):
         {"media_type": "playlist", "uri": "library://playlist/12", "name": "Kinderlieder"}
     ]
     assert (queue["items"], queue["is_dynamic"], queue["items_fetched"]) == (12, False, 12)
-    assert [c["uid"] for c in body["cards"]] == ["04B0B1B2B3B4B5"]
+    assert [c["uid"] for c in body["tags"]] == ["04B0B1B2B3B4B5"]
 
 
 async def test_state_never_contains_the_token_or_url_credentials(client, setup):
@@ -137,7 +137,7 @@ async def test_state_never_contains_the_token_or_url_credentials(client, setup):
     )
     item = QueueItem(queue_id="pi4", queue_item_id="q", name="S", duration=None, media_item=radio)
     music.queue = ma_queue(items=1, sources=[], current_item=item)
-    on_reader.handle(CardOn("04AA"))
+    on_reader.handle(TagOn("04AA"))
     text = await (await client.get("/api/state")).text()
     assert TOKEN not in text
     assert "user:pw" not in text and "***@stream.example" in text
@@ -150,26 +150,26 @@ async def test_state_while_ma_is_down(client, setup):
     assert body["detection"]["linkable"] is False
 
 
-async def test_link_the_card_on_the_reader(client, setup):
+async def test_link_the_tag_on_the_reader(client, setup):
     _, store, _, on_reader, path = setup
-    on_reader.handle(CardOn("04AA"))
+    on_reader.handle(TagOn("04AA"))
     response = await post(client, "/api/link", {"uid": "04aa", "label": " Blue elephant "})
     assert response.status == 200
     body = await response.json()
-    assert body["card"] == {
+    assert body["tag"] == {
         "uid": "04AA",
         "type": "playlist",
         "uri": "library://playlist/12",
         "name": "Kinderlieder",
         "label": "Blue elephant",
     }
-    assert parse_cards(path.read_text())["04AA"].uri == "library://playlist/12"
+    assert parse_tags(path.read_text())["04AA"].uri == "library://playlist/12"
     assert store.get("04AA").label == "Blue elephant"
 
 
 async def test_link_ignores_content_sent_by_the_client(client, setup):
     _, store, _, on_reader, _ = setup
-    on_reader.handle(CardOn("04AA"))
+    on_reader.handle(TagOn("04AA"))
     body = {"uid": "04AA", "type": "radio", "uri": "evil://x", "name": "<script>"}
     assert (await post(client, "/api/link", body)).status == 200
     assert store.get("04AA").uri == "library://playlist/12"
@@ -188,9 +188,9 @@ async def test_replace_keeps_the_label_and_reports_added_items(client, setup):
         )
         for i in range(12)
     ]
-    on_reader.handle(CardOn("04B0B1B2B3B4B5"))
+    on_reader.handle(TagOn("04B0B1B2B3B4B5"))
     body = await (await post(client, "/api/link", {"uid": "04B0B1B2B3B4B5"})).json()
-    assert body["card"]["type"] == "album" and body["card"]["label"] == "Red radio"
+    assert body["tag"]["type"] == "album" and body["tag"]["label"] == "Red radio"
     assert (
         body["warning"]
         == "1 Eintrag wurde zusätzlich zu diesem Album eingereiht. Verknüpft wird nur das Album."
@@ -208,22 +208,22 @@ async def test_replace_keeps_the_label_and_reports_added_items(client, setup):
 async def test_link_refused_queue(client, setup, queue):
     _, store, music, on_reader, path = setup
     music.queue = queue
-    on_reader.handle(CardOn("04AA"))
+    on_reader.handle(TagOn("04AA"))
     response = await post(client, "/api/link", {"uid": "04AA"})
     assert response.status == 409
     assert (await response.json())["error"]
-    assert store.get("04AA") is None and path.read_text() == CARDS
+    assert store.get("04AA") is None and path.read_text() == TAGS
 
 
-async def test_link_needs_that_card_on_the_reader(client, setup):
+async def test_link_needs_that_tag_on_the_reader(client, setup):
     _, store, _, on_reader, _ = setup
     response = await post(client, "/api/link", {"uid": "04AA"})
     assert response.status == 409  # nothing on the reader
-    on_reader.handle(CardOn("04CC"))
+    on_reader.handle(TagOn("04CC"))
     response = await post(client, "/api/link", {"uid": "04AA"})
-    assert response.status == 409  # a different card
+    assert response.status == 409  # a different tag
     assert "nicht (mehr) auf der Box" in (await response.json())["error"]
-    on_reader.handle(CardOff("04CC"))
+    on_reader.handle(TagOff("04CC"))
     assert (await post(client, "/api/link", {"uid": "04CC"})).status == 409
     assert store.get("04AA") is None and store.get("04CC") is None
 
@@ -231,11 +231,11 @@ async def test_link_needs_that_card_on_the_reader(client, setup):
 async def test_rename_and_remove(client, setup):
     _, store, _, _, path = setup
     response = await post(client, "/api/rename", {"uid": "04B0B1B2B3B4B5", "label": "Radio"})
-    assert response.status == 200 and (await response.json())["card"]["label"] == "Radio"
-    assert parse_cards(path.read_text())["04B0B1B2B3B4B5"].label == "Radio"
+    assert response.status == 200 and (await response.json())["tag"]["label"] == "Radio"
+    assert parse_tags(path.read_text())["04B0B1B2B3B4B5"].label == "Radio"
 
     assert (await post(client, "/api/remove", {"uid": "04:b0:b1:b2:b3:b4:b5"})).status == 200
-    assert parse_cards(path.read_text()) == {} and store.get("04B0B1B2B3B4B5") is None
+    assert parse_tags(path.read_text()) == {} and store.get("04B0B1B2B3B4B5") is None
     assert (await post(client, "/api/remove", {"uid": "04B0B1B2B3B4B5"})).status == 404
     assert (await post(client, "/api/rename", {"uid": "04B0", "label": "x"})).status == 404
 
@@ -255,7 +255,7 @@ async def test_invalid_input_is_rejected(client, setup, path, body):
     response = await post(client, path, body)
     assert response.status == 400
     assert (await response.json())["error"].startswith(("Die ", "Der "))
-    assert setup[4].read_text() == CARDS
+    assert setup[4].read_text() == TAGS
 
 
 @pytest.mark.parametrize(
@@ -273,7 +273,7 @@ async def test_invalid_input_is_rejected(client, setup, path, body):
 async def test_cross_site_writes_are_refused(client, setup, request_kwargs):
     response = await client.post("/api/remove", **request_kwargs)
     assert response.status in (403, 415)
-    assert setup[4].read_text() == CARDS
+    assert setup[4].read_text() == TAGS
 
 
 async def test_same_origin_browser_request_is_allowed(client):
@@ -283,23 +283,23 @@ async def test_same_origin_browser_request_is_allowed(client):
     assert response.status == 200
 
 
-async def test_invalid_cards_file_is_not_overwritten(client, setup):
+async def test_invalid_tags_file_is_not_overwritten(client, setup):
     path = setup[4]
-    path.write_text("cards: [broken")
+    path.write_text("tags: [broken")
     response = await post(client, "/api/remove", {"uid": "04B0B1B2B3B4B5"})
     assert response.status == 409 and "ungültig" in (await response.json())["error"]
-    assert path.read_text() == "cards: [broken"
+    assert path.read_text() == "tags: [broken"
 
 
 def test_on_reader_follows_the_reader_events():
     on_reader = OnReader()
-    on_reader.handle(CardOn("04:aa"))
+    on_reader.handle(TagOn("04:aa"))
     assert on_reader.uid == "04AA"
-    on_reader.handle(CardOff("04BB"))  # another card's late removal changes nothing
+    on_reader.handle(TagOff("04BB"))  # another tag's late removal changes nothing
     assert on_reader.uid == "04AA"
-    on_reader.handle(CardOff("04AA"))
+    on_reader.handle(TagOff("04AA"))
     assert on_reader.uid is None
-    on_reader.handle(CardOn("04AA"))
+    on_reader.handle(TagOn("04AA"))
     on_reader.handle(ReaderStatus(True))
     assert on_reader.uid == "04AA"
     on_reader.handle(ReaderStatus(False))

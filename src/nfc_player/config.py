@@ -9,7 +9,7 @@ class ConfigError(Exception):
     pass
 
 
-# What happens when a card's content runs out, per type. Radio has no entry: a station never ends.
+# What happens when a tag's content runs out, per type. Radio has no entry: a station never ends.
 ON_END_DEFAULTS = {"playlist": "repeat", "album": "stop", "track": "stop", "audiobook": "stop"}
 ON_END_CHOICES = frozenset({"repeat", "stop"})
 
@@ -23,7 +23,7 @@ class Settings:
     http_port: int
     log_level: str
     resume_window_minutes: float = 30.0
-    card_remove_debounce_seconds: float = 2.0
+    tag_remove_debounce_seconds: float = 2.0
     on_end: dict[str, str] = field(default_factory=lambda: dict(ON_END_DEFAULTS))
 
     @property
@@ -31,8 +31,8 @@ class Settings:
         return frozenset(kind for kind, action in self.on_end.items() if action == "repeat")
 
     @property
-    def cards_file(self) -> Path:
-        return self.data_dir / "cards.yaml"
+    def tags_file(self) -> Path:
+        return self.data_dir / "tags.yaml"
 
     @property
     def state_file(self) -> Path:
@@ -78,6 +78,6 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         http_port=int(env.get("HTTP_PORT", "8080")),
         log_level=env.get("LOG_LEVEL", "INFO").upper(),
         resume_window_minutes=_number(env, "RESUME_WINDOW_MINUTES", 30.0),
-        card_remove_debounce_seconds=_number(env, "CARD_REMOVE_DEBOUNCE_SECONDS", 2.0),
+        tag_remove_debounce_seconds=_number(env, "TAG_REMOVE_DEBOUNCE_SECONDS", 2.0),
         on_end=_on_end(env),
     )

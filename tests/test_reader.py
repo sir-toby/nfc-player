@@ -5,19 +5,19 @@ import pytest
 from nfc_player.reader import (
     READ_PICC_BEHAVIOUR,
     WRITE_PICC_BEHAVIOUR,
-    CardOff,
-    CardOn,
-    CardTracker,
     ReaderError,
     ReaderStatus,
     ReaderTracker,
+    TagOff,
+    TagOn,
+    TagTracker,
     switch_buzzer_off,
     uid_from_response,
 )
 
 
 @dataclass(frozen=True)
-class FakeCard:
+class FakeTag:
     reader: str
     uid: str
 
@@ -32,35 +32,35 @@ def test_uid_from_failed_response():
         uid_from_response([], 0x63, 0x00)
 
 
-def test_card_on_and_off_carry_the_uid():
+def test_tag_on_and_off_carry_the_uid():
     events = []
-    tracker = CardTracker(lambda card: card.uid, events.append)
-    card = FakeCard("ACR1552 PICC", "04AA")
-    tracker.update([card], [])
-    tracker.update([], [card])
-    assert events == [CardOn("04AA"), CardOff("04AA")]
+    tracker = TagTracker(lambda tag: tag.uid, events.append)
+    tag = FakeTag("ACR1552 PICC", "04AA")
+    tracker.update([tag], [])
+    tracker.update([], [tag])
+    assert events == [TagOn("04AA"), TagOff("04AA")]
 
 
 def test_swap_in_one_poll_is_off_then_on():
     events = []
-    tracker = CardTracker(lambda card: card.uid, events.append)
-    first, second = FakeCard("PICC", "04AA"), FakeCard("PICC", "04BB")
+    tracker = TagTracker(lambda tag: tag.uid, events.append)
+    first, second = FakeTag("PICC", "04AA"), FakeTag("PICC", "04BB")
     tracker.update([first], [])
     # pyscard compares (reader, ATR); both NTAGs look alike, the tracker must use the stored UID.
     tracker.update([second], [first])
-    assert events == [CardOn("04AA"), CardOff("04AA"), CardOn("04BB")]
+    assert events == [TagOn("04AA"), TagOff("04AA"), TagOn("04BB")]
 
 
-def test_unreadable_card_is_skipped_and_its_removal_ignored():
+def test_unreadable_tag_is_skipped_and_its_removal_ignored():
     events = []
 
-    def read_uid(card):
-        raise ReaderError("card left too early")
+    def read_uid(tag):
+        raise ReaderError("tag left too early")
 
-    tracker = CardTracker(read_uid, events.append)
-    card = FakeCard("PICC", "04AA")
-    tracker.update([card], [])
-    tracker.update([], [card])
+    tracker = TagTracker(read_uid, events.append)
+    tag = FakeTag("PICC", "04AA")
+    tracker.update([tag], [])
+    tracker.update([], [tag])
     assert events == []
 
 
@@ -116,10 +116,10 @@ def test_switch_buzzer_off_rejects_unexpected_answer():
         switch_buzzer_off(lambda command: [0x63, 0x00])
 
 
-def test_cards_in_the_sam_slot_are_ignored():
+def test_tags_in_the_sam_slot_are_ignored():
     events = []
-    tracker = CardTracker(lambda card: card.uid, events.append)
-    sam = FakeCard("ACS ACR1552 1S CL Reader [ACR1552 1S CL Reader SAM] 01 00", "3B8F")
+    tracker = TagTracker(lambda tag: tag.uid, events.append)
+    sam = FakeTag("ACS ACR1552 1S CL Reader [ACR1552 1S CL Reader SAM] 01 00", "3B8F")
     tracker.update([sam], [])
     tracker.update([], [sam])
     assert events == []

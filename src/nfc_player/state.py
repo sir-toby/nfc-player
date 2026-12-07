@@ -1,4 +1,4 @@
-"""Where each card stopped: state.json in the data dir, next to cards.yaml.
+"""Where each tag stopped: state.json in the data dir, next to tags.yaml.
 
 Format (version 1):
 
@@ -14,8 +14,8 @@ Format (version 1):
       }
     }
 
-- `uri`: what the card played when the position was taken. A card relinked to other content
-  in cards.yaml no longer matches, so its old position is ignored.
+- `uri`: what the tag played when the position was taken. A tag relinked to other content
+  in tags.yaml no longer matches, so its old position is ignored.
 - `index`: queue index (0-based), `elapsed`: seconds into that item.
 - `played_at`: Unix time (UTC seconds) when it was last playing; decides the resume window.
 - `ended` (optional, absent means false): the content ran to its end with repeat off, so the
@@ -24,7 +24,7 @@ Format (version 1):
   Audiobooks have an entry only for this: Audiobookshelf keeps their position, but would
   resume a finished book at its very end.
 
-Written only on events (card gone for good, swap, content ended, MA app took over), never
+Written only on events (tag gone for good, swap, content ended, MA app took over), never
 periodically: the SD card wears.
 Written atomically (temp file in the same directory, fsync, `os.replace`), because the box
 is unplugged without warning. A missing or unreadable file means "no positions".
@@ -51,7 +51,7 @@ class Position:
 
 
 @dataclass(frozen=True)
-class CardPosition:
+class TagPosition:
     uri: str
     index: int
     elapsed: float
@@ -63,7 +63,7 @@ class CardPosition:
         return Position(self.index, self.elapsed)
 
 
-def parse_state(text: str) -> dict[str, CardPosition]:
+def parse_state(text: str) -> dict[str, TagPosition]:
     data = json.loads(text)
     if not isinstance(data, dict):
         raise ValueError("top level must be an object")
@@ -73,7 +73,7 @@ def parse_state(text: str) -> dict[str, CardPosition]:
     if not isinstance(positions, dict):
         raise ValueError("'positions' must be an object")
     return {
-        uid: CardPosition(
+        uid: TagPosition(
             uri=str(entry["uri"]),
             index=int(entry["index"]),
             elapsed=float(entry["elapsed"]),
@@ -84,14 +84,14 @@ def parse_state(text: str) -> dict[str, CardPosition]:
     }
 
 
-def _entry(position: CardPosition) -> dict[str, object]:
+def _entry(position: TagPosition) -> dict[str, object]:
     entry = asdict(position)
     if not position.ended:
         del entry["ended"]
     return entry
 
 
-def dump_state(positions: dict[str, CardPosition]) -> str:
+def dump_state(positions: dict[str, TagPosition]) -> str:
     body = {"version": FORMAT_VERSION, "positions": {u: _entry(p) for u, p in positions.items()}}
     return json.dumps(body, indent=2, sort_keys=True) + "\n"
 
@@ -117,10 +117,10 @@ class PositionStore:
         self._path = path
         self._positions = self._load()
 
-    def get(self, uid: str) -> CardPosition | None:
+    def get(self, uid: str) -> TagPosition | None:
         return self._positions.get(uid)
 
-    def put(self, uid: str, position: CardPosition) -> None:
+    def put(self, uid: str, position: TagPosition) -> None:
         self._positions[uid] = position
         try:
             write_atomically(self._path, dump_state(self._positions))
@@ -128,7 +128,7 @@ class PositionStore:
             # Kept in memory; losing a resume position must not stop playback.
             log.error("could not write %s: %s", self._path, err)
 
-    def _load(self) -> dict[str, CardPosition]:
+    def _load(self) -> dict[str, TagPosition]:
         try:
             text = self._path.read_text(encoding="utf-8")
         except FileNotFoundError:

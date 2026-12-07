@@ -204,6 +204,7 @@ async def test_no_queue_for_the_player():
 
 @pytest.mark.parametrize("text", [NOT_CONNECTED, EMPTY, DYNAMIC, SEVERAL, UNSUPPORTED, NO_CURRENT])
 def test_reasons_are_german(text):
-    # Shown as they are on the (German) link page, which says "Figur", never "card".
-    assert not any(word in text for word in (" the ", "Try ", "Play ", "queue", "card"))
+    # Shown as they are on the (German) link page, which says "Figur", never "tag" or "card".
+    english = (" the ", "Try ", "Play ", "queue", "tag", "card")
+    assert not any(word in text for word in english)
     assert any(word in text for word in ("Spiele", "Starte", "Speichere", "Versuche"))

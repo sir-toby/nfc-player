@@ -3,9 +3,9 @@ import os
 
 import pytest
 
-from nfc_player.state import CardPosition, PositionStore, write_atomically
+from nfc_player.state import PositionStore, TagPosition, write_atomically
 
-POSITION = CardPosition("library://playlist/12", 3, 61.5, 1_800_000_000.0)
+POSITION = TagPosition("library://playlist/12", 3, 61.5, 1_800_000_000.0)
 
 
 def test_round_trip_survives_a_restart(tmp_path):
@@ -26,11 +26,11 @@ def test_round_trip_survives_a_restart(tmp_path):
     }
 
 
-def test_put_keeps_the_other_cards(tmp_path):
+def test_put_keeps_the_other_tags(tmp_path):
     path = tmp_path / "state.json"
     store = PositionStore(path)
     store.put("04AA", POSITION)
-    store.put("04CC", CardPosition("library://album/3", 0, 1.0, 1.0))
+    store.put("04CC", TagPosition("library://album/3", 0, 1.0, 1.0))
     assert set(json.loads(path.read_text())["positions"]) == {"04AA", "04CC"}
 
 
@@ -93,7 +93,7 @@ def test_ended_flag_round_trips_and_is_only_written_when_set(tmp_path):
     path = tmp_path / "state.json"
     store = PositionStore(path)
     store.put("04AA", POSITION)
-    store.put("04BB", CardPosition("abs://audiobook/7", 0, 0.0, 1.0, ended=True))
+    store.put("04BB", TagPosition("abs://audiobook/7", 0, 0.0, 1.0, ended=True))
     entries = json.loads(path.read_text())["positions"]
     assert "ended" not in entries["04AA"] and entries["04BB"]["ended"] is True
     assert PositionStore(path).get("04BB").ended

@@ -216,7 +216,7 @@ def test_finished_queue_resumes_from_the_start():
     assert connected_ma(client).position("library://playlist/12") == Position(0, 0.0)
 
 
-def test_track_card_matches_the_current_item():
+def test_track_tag_matches_the_current_item():
     track = Track(item_id="5", provider="library", name="T", provider_mappings=set())
     item = QueueItem(queue_id="pi4", queue_item_id="q0", name="T", duration=180, media_item=track)
     client = FakeClient()
@@ -240,14 +240,14 @@ def test_album_track_from_a_playlist_queue_matches_by_origin():
         queue(current_index=None),  # empty queue
     ],
 )
-def test_no_position_when_the_queue_does_not_play_the_card(state):
+def test_no_position_when_the_queue_does_not_play_the_tag(state):
     client = FakeClient()
     if state is not None:
         client.queues["pi4"] = state
     assert connected_ma(client).position("library://playlist/12") is None
 
 
-# Queue settings for card playback (#9)
+# Queue settings for tag playback (#9)
 
 
 @pytest.mark.parametrize(
@@ -267,7 +267,7 @@ async def test_repeat_mode_is_set_before_the_content(repeat, cached, expected):
 
 
 @pytest.mark.parametrize(("schema", "command"), [(130, "autoplay"), (100, "dont_stop_the_music")])
-async def test_autoplay_is_switched_off_for_card_playback(schema, command):
+async def test_autoplay_is_switched_off_for_tag_playback(schema, command):
     client = FakeClient(schema=schema)
     client.queues["pi4"] = queue(autoplay_enabled=True)
     await connected_ma(client).play("library://track/5")
@@ -403,7 +403,7 @@ async def test_health(down_for, reader, status, body):
         (None, "library://playlist/12", False),
     ],
 )
-def test_playing_means_playing_the_cards_content(state, uri, expected):
+def test_playing_means_playing_the_tags_content(state, uri, expected):
     client = FakeClient()
     if state is not None:
         client.queues["pi4"] = state

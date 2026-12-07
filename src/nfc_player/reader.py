@@ -1,6 +1,6 @@
 """The NFC reader: pyscard's monitors (threads) turned into events for the asyncio loop.
 
-- `CardMonitor` reports cards appearing and disappearing, including across a reader replug
+- `CardMonitor` reports tags appearing and disappearing, including across a reader replug
   (pyscard watches pcscd's PnP pseudo-reader).
 - `ReaderMonitor` reports readers appearing; each new reader gets the buzzer switched off.
 - Only the UID is read (`FF CA 00 00 00`). Tags are never written.
@@ -18,7 +18,7 @@ log = logging.getLogger(__name__)
 GET_UID = [0xFF, 0xCA, 0x00, 0x00, 0x00]
 
 # ACR1552U escape commands "Get/Set UI Behaviour" (REF-ACR1552U-Series 1.09, 6.2.9-6.2.10).
-# Bits 3, 4, 5 are the buzzer on card presence, card removal and power-up; the other bits are
+# Bits 3, 4, 5 are the buzzer on tag presence, tag removal and power-up; the other bits are
 # LEDs, so the current value is read back and only the buzzer bits are cleared. The reader
 # stores the setting, hence no write when it is already off.
 # Needs ifdDriverOptions=0x0001 in libccid's Info.plist (set in the image).
@@ -35,12 +35,12 @@ class ReaderError(Exception):
 
 
 @dataclass(frozen=True)
-class CardOn:
+class TagOn:
     uid: str
 
 
 @dataclass(frozen=True)
-class CardOff:
+class TagOff:
     uid: str
 
 
@@ -49,11 +49,11 @@ class ReaderStatus:
     present: bool
 
 
-Event = CardOn | CardOff | ReaderStatus
+Event = TagOn | TagOff | ReaderStatus
 Emit = Callable[[Event], None]
 
 
-class _CardLike(Protocol):
+class _TagLike(Protocol):
     reader: str
 
 
@@ -81,10 +81,10 @@ def switch_buzzer_off(control: Callable[[list[int]], list[int]]) -> bool:
     return True
 
 
-class CardTracker:
-    """Turns added/removed cards per reader into CardOn/CardOff with UIDs.
+class TagTracker:
+    """Turns added/removed tags per reader into TagOn/TagOff with UIDs.
 
-    pyscard identifies a card by (reader, ATR), and every NTAG has the same ATR, so the UID
+    pyscard identifies a tag by (reader, ATR), and every NTAG has the same ATR, so the UID
     is read once on arrival and remembered per reader for the removal.
     """
 
@@ -93,22 +93,22 @@ class CardTracker:
         self._emit = emit
         self._uids: dict[str, str] = {}
 
-    def update(self, added: Iterable[_CardLike], removed: Iterable[_CardLike]) -> None:
+    def update(self, added: Iterable[_TagLike], removed: Iterable[_TagLike]) -> None:
         # Removals first: a swap within one poll then reads as off + on, in that order.
-        for card in removed:
-            uid = self._uids.pop(card.reader, None)
+        for tag in removed:
+            uid = self._uids.pop(tag.reader, None)
             if uid is not None:
-                self._emit(CardOff(uid))
-        for card in added:
-            if not is_contactless(card.reader):
+                self._emit(TagOff(uid))
+        for tag in added:
+            if not is_contactless(tag.reader):
                 continue
             try:
-                uid = self._read_uid(card)
+                uid = self._read_uid(tag)
             except Exception as err:  # noqa: BLE001 - a bad read must not kill the monitor
-                log.warning("could not read UID on %s: %s", card.reader, err)
+                log.warning("could not read UID on %s: %s", tag.reader, err)
                 continue
-            self._uids[card.reader] = uid
-            self._emit(CardOn(uid))
+            self._uids[tag.reader] = uid
+            self._emit(TagOn(uid))
 
 
 class ReaderTracker:
@@ -140,8 +140,8 @@ class ReaderTracker:
             self._emit(ReaderStatus(self.present))
 
 
-def _read_uid(card: Any) -> str:
-    connection = card.createConnection()
+def _read_uid(tag: Any) -> str:
+    connection = tag.createConnection()
     connection.connect()
     try:
         data, sw1, sw2 = connection.transmit(GET_UID)
@@ -167,7 +167,7 @@ class Reader:
     """Starts pyscard's monitors; events reach `emit` from pyscard's threads."""
 
     def __init__(self, emit: Emit) -> None:
-        self._cards = CardTracker(_read_uid, emit)
+        self._tags = TagTracker(_read_uid, emit)
         self._readers = ReaderTracker(_buzzer_off, emit)
         self._monitors: list[tuple[Any, Any]] = []
 
@@ -179,22 +179,22 @@ class Reader:
         from smartcard.CardMonitoring import CardMonitor, CardObserver
         from smartcard.ReaderMonitoring import ReaderMonitor, ReaderObserver
 
-        readers, cards = self._readers, self._cards
+        readers, tags = self._readers, self._tags
 
         class _Readers(ReaderObserver):
             def update(self, observable: Any, handlers: Any) -> None:
                 readers.update(*handlers)
 
-        class _Cards(CardObserver):
+        class _Tags(CardObserver):
             def update(self, observable: Any, handlers: Any) -> None:
-                cards.update(*handlers)
+                tags.update(*handlers)
 
-        # Readers first, so the buzzer is off before the first card is seen.
+        # Readers first, so the buzzer is off before the first tag is seen.
         reader_monitor, reader_observer = ReaderMonitor(), _Readers()
         reader_monitor.addObserver(reader_observer)
-        card_monitor, card_observer = CardMonitor(), _Cards()
-        card_monitor.addObserver(card_observer)
-        self._monitors = [(reader_monitor, reader_observer), (card_monitor, card_observer)]
+        tag_monitor, tag_observer = CardMonitor(), _Tags()
+        tag_monitor.addObserver(tag_observer)
+        self._monitors = [(reader_monitor, reader_observer), (tag_monitor, tag_observer)]
 
     def stop(self) -> None:
         for monitor, observer in self._monitors:

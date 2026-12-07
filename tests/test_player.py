@@ -3,28 +3,28 @@ from collections.abc import Awaitable, Callable
 
 import pytest
 
-from nfc_player.cards import Card, normalize_uid
 from nfc_player.music import NotConnectedError, QueueChanged
 from nfc_player.player import Controller, call_later
-from nfc_player.reader import CardOff, CardOn, ReaderStatus
-from nfc_player.state import CardPosition, Position
+from nfc_player.reader import ReaderStatus, TagOff, TagOn
+from nfc_player.state import Position, TagPosition
+from nfc_player.tags import Tag, normalize_uid
 
-ELEPHANT = Card("04AA", "playlist", "library://playlist/12", "Kinderlieder")
-LION = Card("04CC", "album", "library://album/3", "Löwenzahn")
-BOOK = Card("04BB", "audiobook", "abs://audiobook/7", "Grüffelo")
-RADIO = Card("04DD", "radio", "library://radio/1", "Klassik Radio")
-SONG = Card("04EE", "track", "library://track/5", "Schlaflied")
+ELEPHANT = Tag("04AA", "playlist", "library://playlist/12", "Kinderlieder")
+LION = Tag("04CC", "album", "library://album/3", "Löwenzahn")
+BOOK = Tag("04BB", "audiobook", "abs://audiobook/7", "Grüffelo")
+RADIO = Tag("04DD", "radio", "library://radio/1", "Klassik Radio")
+SONG = Tag("04EE", "track", "library://track/5", "Schlaflied")
 FOREIGN = "library://album/99"  # started in the MA app
 
 NOW = 1_800_000_000.0
 
 
-class FakeCards:
-    def __init__(self, *cards: Card) -> None:
-        self._cards = {card.uid: card for card in cards}
+class FakeTags:
+    def __init__(self, *tags: Tag) -> None:
+        self._tags = {tag.uid: tag for tag in tags}
 
-    def get(self, uid: str) -> Card | None:
-        return self._cards.get(normalize_uid(uid))  # as CardStore does
+    def get(self, uid: str) -> Tag | None:
+        return self._tags.get(normalize_uid(uid))  # as TagStore does
 
 
 class FakeMusic:
@@ -60,14 +60,14 @@ class FakeMusic:
 
 
 class FakePositions:
-    def __init__(self, **saved: CardPosition) -> None:
+    def __init__(self, **saved: TagPosition) -> None:
         self.saved = dict(saved)
         self.writes = 0
 
-    def get(self, uid: str) -> CardPosition | None:
+    def get(self, uid: str) -> TagPosition | None:
         return self.saved.get(uid)
 
-    def put(self, uid: str, position: CardPosition) -> None:
+    def put(self, uid: str, position: TagPosition) -> None:
         self.saved[uid] = position
         self.writes += 1
 
@@ -107,14 +107,14 @@ class Box:
     """A controller wired to fakes."""
 
     def __init__(
-        self, *cards: Card, repeat_types=frozenset({"playlist"}), **saved: CardPosition
+        self, *tags: Tag, repeat_types=frozenset({"playlist"}), **saved: TagPosition
     ) -> None:
         self.music = FakeMusic()
         self.positions = FakePositions(**saved)
         self.scheduler = FakeScheduler()
         self.clock = FakeClock()
         self.controller = Controller(
-            FakeCards(*cards),
+            FakeTags(*tags),
             self.music,
             self.positions,
             debounce=2.0,
@@ -132,9 +132,9 @@ class Box:
 # Removal debounce
 
 
-async def test_card_off_waits_for_the_debounce_before_saving_and_stopping():
+async def test_tag_off_waits_for_the_debounce_before_saving_and_stopping():
     box = Box(ELEPHANT)
-    await box.events(CardOn("04AA"), CardOff("04AA"))
+    await box.events(TagOn("04AA"), TagOff("04AA"))
     assert box.music.calls == [("play", "library://playlist/12", None)]
     assert box.scheduler.timers[-1].delay == 2.0
 
@@ -142,32 +142,32 @@ async def test_card_off_waits_for_the_debounce_before_saving_and_stopping():
     box.clock.now += 2
     await box.scheduler.fire()
     assert box.music.calls[-1] == ("stop",)
-    assert box.positions.saved["04AA"] == CardPosition("library://playlist/12", 3, 61.5, NOW + 2)
+    assert box.positions.saved["04AA"] == TagPosition("library://playlist/12", 3, 61.5, NOW + 2)
     assert box.controller.current is None and not box.controller.removal_pending
 
 
-async def test_same_card_back_within_the_debounce_changes_nothing():
+async def test_same_tag_back_within_the_debounce_changes_nothing():
     box = Box(ELEPHANT)
-    await box.events(CardOn("04AA"), CardOff("04AA"), CardOn("04AA"))
+    await box.events(TagOn("04AA"), TagOff("04AA"), TagOn("04AA"))
     assert box.music.calls == [("play", "library://playlist/12", None)]
     assert box.scheduler.timers[-1].cancelled
     assert box.controller.current == ELEPHANT and not box.controller.removal_pending
     assert box.positions.writes == 0
 
 
-async def test_expiry_after_the_card_came_back_does_nothing():
+async def test_expiry_after_the_tag_came_back_does_nothing():
     box = Box(ELEPHANT)
-    await box.events(CardOn("04AA"), CardOff("04AA"), CardOn("04AA"))
+    await box.events(TagOn("04AA"), TagOff("04AA"), TagOn("04AA"))
     await box.scheduler.timers[0].callback()  # a cancelled timer that fires anyway
     assert box.music.calls == [("play", "library://playlist/12", None)]
     assert box.positions.writes == 0
 
 
-async def test_different_card_within_the_debounce_swaps_at_once_and_saves_the_old_one():
+async def test_different_tag_within_the_debounce_swaps_at_once_and_saves_the_old_one():
     box = Box(ELEPHANT, LION)
-    await box.events(CardOn("04AA"), CardOff("04AA"))
+    await box.events(TagOn("04AA"), TagOff("04AA"))
     box.music.positions["library://playlist/12"] = Position(1, 12.0)
-    await box.events(CardOn("04CC"))
+    await box.events(TagOn("04CC"))
     assert box.music.calls == [
         ("play", "library://playlist/12", None),
         ("play", "library://album/3", None),
@@ -176,25 +176,25 @@ async def test_different_card_within_the_debounce_swaps_at_once_and_saves_the_ol
     assert box.positions.saved["04AA"].position == Position(1, 12.0)
     assert box.controller.current == LION
 
-    await box.events(CardOff("04CC"))
-    assert box.controller.removal_pending  # the new card gets its own debounce
+    await box.events(TagOff("04CC"))
+    assert box.controller.removal_pending  # the new tag gets its own debounce
 
 
 async def test_swap_without_a_removal_in_between_saves_and_ignores_the_late_removal():
     box = Box(ELEPHANT, BOOK)
-    await box.events(CardOn("04AA"))
+    await box.events(TagOn("04AA"))
     box.music.positions["library://playlist/12"] = Position(2, 5.0)
-    await box.events(CardOn("04BB"), CardOff("04AA"))
+    await box.events(TagOn("04BB"), TagOff("04AA"))
     assert box.music.calls[-1] == ("play", "abs://audiobook/7", None)
     assert box.positions.saved["04AA"].position == Position(2, 5.0)
     assert box.controller.current == BOOK and not box.controller.removal_pending
 
 
 async def test_changed_queue_keeps_the_last_good_position():
-    old = CardPosition("library://playlist/12", 4, 30.0, NOW - 3600)
+    old = TagPosition("library://playlist/12", 4, 30.0, NOW - 3600)
     box = Box(ELEPHANT, **{"04AA": old})
-    await box.events(CardOn("04AA"), CardOff("04AA"))
-    # someone played something else in the MA app: the queue no longer plays the card
+    await box.events(TagOn("04AA"), TagOff("04AA"))
+    # someone played something else in the MA app: the queue no longer plays the tag
     await box.scheduler.fire()
     assert box.music.calls[-1] == ("stop",)
     assert box.positions.saved["04AA"] == old and box.positions.writes == 0
@@ -207,7 +207,7 @@ async def test_unreadable_position_still_stops(caplog):
         raise NotConnectedError("not connected")
 
     box.music.position = broken
-    await box.events(CardOn("04AA"), CardOff("04AA"))
+    await box.events(TagOn("04AA"), TagOff("04AA"))
     await box.scheduler.fire()
     assert box.music.calls[-1] == ("stop",)
     assert "could not read the position" in caplog.text
@@ -215,13 +215,13 @@ async def test_unreadable_position_still_stops(caplog):
 
 async def test_removal_uid_is_normalized_like_placement():
     box = Box(ELEPHANT)
-    await box.events(CardOn("04aa"), CardOff("04:aa"))
+    await box.events(TagOn("04aa"), TagOff("04:aa"))
     assert box.controller.removal_pending
 
 
 async def test_shutdown_within_the_debounce_saves_and_stops_now():
     box = Box(ELEPHANT)
-    await box.events(CardOn("04AA"), CardOff("04AA"))
+    await box.events(TagOn("04AA"), TagOff("04AA"))
     box.music.positions["library://playlist/12"] = Position(2, 7.0)
     await box.controller.shutdown()
     assert box.music.calls[-1] == ("stop",)
@@ -231,9 +231,9 @@ async def test_shutdown_within_the_debounce_saves_and_stops_now():
     assert box.music.calls.count(("stop",)) == 1
 
 
-async def test_shutdown_with_the_card_on_the_reader_leaves_playback_alone():
+async def test_shutdown_with_the_tag_on_the_reader_leaves_playback_alone():
     box = Box(ELEPHANT)
-    await box.events(CardOn("04AA"))
+    await box.events(TagOn("04AA"))
     await box.controller.shutdown()
     assert box.music.calls == [("play", "library://playlist/12", None)]
     assert box.positions.writes == 0
@@ -242,30 +242,30 @@ async def test_shutdown_with_the_card_on_the_reader_leaves_playback_alone():
 # Restart: MA kept playing while the service was down
 
 
-async def test_card_on_while_ma_already_plays_it_is_adopted():
-    saved = CardPosition("library://playlist/12", 3, 61.5, NOW - 60)
+async def test_tag_on_while_ma_already_plays_it_is_adopted():
+    saved = TagPosition("library://playlist/12", 3, 61.5, NOW - 60)
     box = Box(ELEPHANT, **{"04AA": saved})
     box.music.now_playing = "library://playlist/12"
-    await box.events(CardOn("04AA"))
+    await box.events(TagOn("04AA"))
     assert box.music.calls == []
     assert box.controller.current == ELEPHANT
-    await box.events(CardOff("04AA"))
-    assert box.controller.removal_pending  # and from here on it behaves like any card
+    await box.events(TagOff("04AA"))
+    assert box.controller.removal_pending  # and from here on it behaves like any tag
 
 
-async def test_card_on_while_ma_plays_something_else_plays_the_card():
-    saved = CardPosition("library://playlist/12", 3, 61.5, NOW - 60)
+async def test_tag_on_while_ma_plays_something_else_plays_the_tag():
+    saved = TagPosition("library://playlist/12", 3, 61.5, NOW - 60)
     box = Box(ELEPHANT, **{"04AA": saved})
     box.music.now_playing = "library://album/3"
-    await box.events(CardOn("04AA"))
+    await box.events(TagOn("04AA"))
     assert box.music.calls == [("play", "library://playlist/12", Position(3, 61.5))]
 
 
 async def test_swap_never_adopts():
     box = Box(ELEPHANT, LION)
-    await box.events(CardOn("04AA"))
+    await box.events(TagOn("04AA"))
     box.music.now_playing = "library://album/3"  # whatever MA reports, a swap replaces
-    await box.events(CardOn("04CC"))
+    await box.events(TagOn("04CC"))
     assert box.music.calls[-1] == ("play", "library://album/3", None)
 
 
@@ -273,43 +273,43 @@ async def test_swap_never_adopts():
 
 
 async def test_music_resumes_within_the_window():
-    saved = CardPosition("library://playlist/12", 3, 61.5, NOW - 29 * 60)
+    saved = TagPosition("library://playlist/12", 3, 61.5, NOW - 29 * 60)
     box = Box(ELEPHANT, **{"04AA": saved})
-    await box.events(CardOn("04AA"))
+    await box.events(TagOn("04AA"))
     assert box.music.calls == [("play", "library://playlist/12", Position(3, 61.5))]
 
 
 async def test_music_starts_over_after_the_window():
-    saved = CardPosition("library://playlist/12", 3, 61.5, NOW - 31 * 60)
+    saved = TagPosition("library://playlist/12", 3, 61.5, NOW - 31 * 60)
     box = Box(ELEPHANT, **{"04AA": saved})
-    await box.events(CardOn("04AA"))
+    await box.events(TagOn("04AA"))
     assert box.music.calls == [("play", "library://playlist/12", None)]
 
 
-async def test_position_of_a_relinked_card_is_ignored():
-    saved = CardPosition("library://playlist/99", 3, 61.5, NOW - 60)
+async def test_position_of_a_relinked_tag_is_ignored():
+    saved = TagPosition("library://playlist/99", 3, 61.5, NOW - 60)
     box = Box(ELEPHANT, **{"04AA": saved})
-    await box.events(CardOn("04AA"))
+    await box.events(TagOn("04AA"))
     assert box.music.calls == [("play", "library://playlist/12", None)]
 
 
 async def test_full_round_trip_resumes_after_lift_and_replace():
     box = Box(ELEPHANT)
-    await box.events(CardOn("04AA"), CardOff("04AA"))
+    await box.events(TagOn("04AA"), TagOff("04AA"))
     box.music.positions["library://playlist/12"] = Position(5, 100.0)
     await box.scheduler.fire()
     box.clock.now += 10 * 60
-    await box.events(CardOn("04AA"))
+    await box.events(TagOn("04AA"))
     assert box.music.calls[-1] == ("play", "library://playlist/12", Position(5, 100.0))
 
 
 async def test_audiobook_always_plays_again_and_saves_nothing():
-    stale = CardPosition("abs://audiobook/7", 2, 10.0, NOW - 60)
+    stale = TagPosition("abs://audiobook/7", 2, 10.0, NOW - 60)
     box = Box(BOOK, **{"04BB": stale})
-    await box.events(CardOn("04BB"), CardOff("04BB"))
+    await box.events(TagOn("04BB"), TagOff("04BB"))
     box.music.positions["abs://audiobook/7"] = Position(9, 999.0)
     await box.scheduler.fire()
-    await box.events(CardOn("04BB"))
+    await box.events(TagOn("04BB"))
     assert box.music.calls == [
         ("play", "abs://audiobook/7", None),
         ("stop",),
@@ -320,10 +320,10 @@ async def test_audiobook_always_plays_again_and_saves_nothing():
 
 async def test_radio_is_always_live():
     box = Box(RADIO)
-    await box.events(CardOn("04DD"), CardOff("04DD"))
+    await box.events(TagOn("04DD"), TagOff("04DD"))
     box.music.positions["library://radio/1"] = Position(0, 3600.0)
     await box.scheduler.fire()
-    await box.events(CardOn("04DD"))
+    await box.events(TagOn("04DD"))
     assert box.music.calls == [
         ("play", "library://radio/1", None),
         ("stop",),
@@ -350,68 +350,66 @@ TAKEOVER = plays(FOREIGN, 0, 5.0)
 
 
 @pytest.mark.parametrize(
-    ("card", "repeat"),
+    ("tag", "repeat"),
     [(ELEPHANT, True), (LION, False), (SONG, False), (BOOK, False), (RADIO, None)],
 )
-async def test_start_sets_the_repeat_mode_of_the_cards_type(card, repeat):
-    box = Box(card)
-    await box.events(CardOn(card.uid))
+async def test_start_sets_the_repeat_mode_of_the_tags_type(tag, repeat):
+    box = Box(tag)
+    await box.events(TagOn(tag.uid))
     assert box.music.options == [{"repeat": repeat, "from_start": False}]
 
 
 async def test_repeat_per_type_is_configurable():
     box = Box(ELEPHANT, LION, repeat_types=frozenset({"album"}))
-    await box.events(CardOn("04CC"), CardOn("04AA"))
+    await box.events(TagOn("04CC"), TagOn("04AA"))
     assert [o["repeat"] for o in box.music.options] == [True, False]
 
 
-@pytest.mark.parametrize(
-    "card", [LION, SONG, ELEPHANT]
-)  # a playlist ends if the app set repeat off
-async def test_ended_music_starts_at_the_top_next_time(card):
-    saved = CardPosition(card.uri, 4, 30.0, NOW - 60)
-    box = Box(card, **{card.uid: saved})
-    await box.events(CardOn(card.uid), plays(card.uri, 9, 170.0), ended(card.uri), ended(card.uri))
-    assert box.positions.saved[card.uid] == CardPosition(card.uri, 0, 0.0, NOW, ended=True)
+@pytest.mark.parametrize("tag", [LION, SONG, ELEPHANT])  # a playlist ends if the app set repeat off
+async def test_ended_music_starts_at_the_top_next_time(tag):
+    saved = TagPosition(tag.uri, 4, 30.0, NOW - 60)
+    box = Box(tag, **{tag.uid: saved})
+    await box.events(TagOn(tag.uid), plays(tag.uri, 9, 170.0), ended(tag.uri), ended(tag.uri))
+    assert box.positions.saved[tag.uid] == TagPosition(tag.uri, 0, 0.0, NOW, ended=True)
     assert box.positions.writes == 1  # once, not on every update while ended
-    assert box.controller.current == card  # the end is not a detach
+    assert box.controller.current == tag  # the end is not a detach
 
-    await box.events(CardOff(card.uid))
+    await box.events(TagOff(tag.uid))
     await box.scheduler.fire()
     box.clock.now += 60
-    await box.events(CardOn(card.uid))
-    assert box.music.calls[-1] == ("play", card.uri, None)
+    await box.events(TagOn(tag.uid))
+    assert box.music.calls[-1] == ("play", tag.uri, None)
 
 
 async def test_finished_audiobook_starts_from_the_beginning_once():
     box = Box(BOOK)
-    await box.events(CardOn("04BB"), plays(BOOK.uri, 0, 3000.0), ended(BOOK.uri))
+    await box.events(TagOn("04BB"), plays(BOOK.uri, 0, 3000.0), ended(BOOK.uri))
     assert box.positions.saved["04BB"].ended
-    await box.events(CardOff("04BB"))
+    await box.events(TagOff("04BB"))
     await box.scheduler.fire()
 
     box.clock.now += 3 * 24 * 3600  # long after any resume window
-    await box.events(CardOn("04BB"))
+    await box.events(TagOn("04BB"))
     assert box.music.calls[-1] == ("play", BOOK.uri, None)
     assert box.music.options[-1] == {"repeat": False, "from_start": True}
     assert not box.positions.saved["04BB"].ended
 
-    await box.events(CardOff("04BB"))
+    await box.events(TagOff("04BB"))
     await box.scheduler.fire()
-    await box.events(CardOn("04BB"))  # from here on Audiobookshelf resumes again
+    await box.events(TagOn("04BB"))  # from here on Audiobookshelf resumes again
     assert box.music.options[-1]["from_start"] is False
 
 
 async def test_radio_never_ends():
     box = Box(RADIO)
-    await box.events(CardOn("04DD"), plays(RADIO.uri), ended(RADIO.uri))
+    await box.events(TagOn("04DD"), plays(RADIO.uri), ended(RADIO.uri))
     assert box.positions.writes == 0
 
 
 async def test_ended_state_from_before_our_own_command_does_not_count():
     box = Box(BOOK)
     # The book ended earlier; updates on their way while it loads again still show that.
-    await box.events(CardOn("04BB"), ended(BOOK.uri))
+    await box.events(TagOn("04BB"), ended(BOOK.uri))
     assert box.positions.writes == 0
 
 
@@ -420,23 +418,23 @@ async def test_ended_state_from_before_our_own_command_does_not_count():
 
 async def test_takeover_detaches_and_saves_the_last_position_seen():
     box = Box(ELEPHANT)
-    await box.events(CardOn("04AA"), plays(ELEPHANT.uri, 2, 30.0), plays(ELEPHANT.uri, 2, 41.0))
+    await box.events(TagOn("04AA"), plays(ELEPHANT.uri, 2, 30.0), plays(ELEPHANT.uri, 2, 41.0))
     assert box.positions.writes == 0  # updates alone never write state.json
     box.clock.now += 5
     await box.events(TAKEOVER)
     assert box.controller.current is None
-    assert box.positions.saved["04AA"] == CardPosition(ELEPHANT.uri, 2, 41.0, NOW + 5)
+    assert box.positions.saved["04AA"] == TagPosition(ELEPHANT.uri, 2, 41.0, NOW + 5)
 
-    await box.events(CardOff("04AA"))
+    await box.events(TagOff("04AA"))
     assert not box.controller.removal_pending and box.scheduler.timers == []
     assert box.music.calls == [("play", ELEPHANT.uri, None)]  # no stop
 
 
-async def test_detached_card_placed_again_resumes():
+async def test_detached_tag_placed_again_resumes():
     box = Box(ELEPHANT)
-    await box.events(CardOn("04AA"), plays(ELEPHANT.uri, 2, 41.0), TAKEOVER, CardOff("04AA"))
+    await box.events(TagOn("04AA"), plays(ELEPHANT.uri, 2, 41.0), TAKEOVER, TagOff("04AA"))
     box.clock.now += 10 * 60
-    await box.events(CardOn("04AA"))
+    await box.events(TagOn("04AA"))
     assert box.music.calls[-1] == ("play", ELEPHANT.uri, Position(2, 41.0))
     assert box.controller.current == ELEPHANT
 
@@ -444,7 +442,7 @@ async def test_detached_card_placed_again_resumes():
 async def test_pause_and_skip_from_the_app_are_adopted():
     box = Box(ELEPHANT)
     await box.events(
-        CardOn("04AA"),
+        TagOn("04AA"),
         plays(ELEPHANT.uri, 2, 41.0),
         plays(ELEPHANT.uri, 2, 45.0, playing=False),  # paused
         plays(ELEPHANT.uri, 3, 0.0),  # skipped
@@ -461,9 +459,9 @@ async def test_pause_and_skip_from_the_app_are_adopted():
 async def test_no_detach_while_our_own_command_loads():
     box = Box(ELEPHANT, LION)
     await box.events(
-        CardOn("04CC"),
+        TagOn("04CC"),
         plays(LION.uri, 4, 20.0),
-        CardOn("04AA"),  # swap: the queue still shows the album for a moment
+        TagOn("04AA"),  # swap: the queue still shows the album for a moment
         plays(LION.uri, 4, 22.0),
         QueueChanged(frozenset(), False, False, None),  # emptied
         plays(ELEPHANT.uri, 0, 0.0, playing=False),  # filled, not yet playing
@@ -475,70 +473,70 @@ async def test_no_detach_while_our_own_command_loads():
     assert box.positions.saved["04AA"].position == Position(0, 1.0)
 
 
-async def test_queue_that_never_shows_the_card_never_detaches():
+async def test_queue_that_never_shows_the_tag_never_detaches():
     box = Box(ELEPHANT)
-    await box.events(CardOn("04AA"), TAKEOVER, TAKEOVER)
+    await box.events(TagOn("04AA"), TAKEOVER, TAKEOVER)
     assert box.controller.current == ELEPHANT
-    await box.events(CardOff("04AA"))
+    await box.events(TagOff("04AA"))
     await box.scheduler.fire()
     assert box.music.calls[-1] == ("stop",)  # lifting stops, as before
 
 
 async def test_takeover_within_the_debounce_cancels_the_removal():
     box = Box(ELEPHANT)
-    await box.events(CardOn("04AA"), plays(ELEPHANT.uri, 1, 9.0), CardOff("04AA"), TAKEOVER)
+    await box.events(TagOn("04AA"), plays(ELEPHANT.uri, 1, 9.0), TagOff("04AA"), TAKEOVER)
     assert box.scheduler.timers[-1].cancelled and not box.controller.removal_pending
     await box.scheduler.timers[-1].callback()  # a late expiry stops nothing
     assert ("stop",) not in box.music.calls
     assert box.positions.saved["04AA"].position == Position(1, 9.0)
 
 
-async def test_adopted_card_detaches_with_the_position_at_adoption():
+async def test_adopted_tag_detaches_with_the_position_at_adoption():
     box = Box(ELEPHANT)
     box.music.now_playing = ELEPHANT.uri
     box.music.positions[ELEPHANT.uri] = Position(6, 80.0)
-    await box.events(CardOn("04AA"), TAKEOVER)
+    await box.events(TagOn("04AA"), TAKEOVER)
     assert box.controller.current is None
     assert box.positions.saved["04AA"].position == Position(6, 80.0)
 
 
 async def test_takeover_after_the_end_keeps_the_top():
     box = Box(LION)
-    await box.events(CardOn("04CC"), plays(LION.uri, 9, 170.0), ended(LION.uri), TAKEOVER)
+    await box.events(TagOn("04CC"), plays(LION.uri, 9, 170.0), ended(LION.uri), TAKEOVER)
     assert box.controller.current is None
-    assert box.positions.saved["04CC"] == CardPosition(LION.uri, 0, 0.0, NOW, ended=True)
+    assert box.positions.saved["04CC"] == TagPosition(LION.uri, 0, 0.0, NOW, ended=True)
 
 
 async def test_audiobook_and_radio_detach_without_saving():
     box = Box(BOOK, RADIO)
-    await box.events(CardOn("04BB"), plays(BOOK.uri, 0, 500.0), TAKEOVER)
+    await box.events(TagOn("04BB"), plays(BOOK.uri, 0, 500.0), TAKEOVER)
     assert box.controller.current is None
-    await box.events(CardOn("04DD"), plays(RADIO.uri), TAKEOVER)
+    await box.events(TagOn("04DD"), plays(RADIO.uri), TAKEOVER)
     assert box.controller.current is None
     assert box.positions.writes == 0
 
 
-async def test_queue_updates_without_a_card_change_nothing():
+async def test_queue_updates_without_a_tag_change_nothing():
     box = Box(ELEPHANT)
     await box.events(TAKEOVER, plays(ELEPHANT.uri))
     assert box.music.calls == [] and box.positions.writes == 0
 
 
-# Unknown cards and failures
+# Unknown tags and failures
 
 
-async def test_unknown_card_starts_nothing_and_is_remembered():
+async def test_unknown_tag_starts_nothing_and_is_remembered():
     box = Box(ELEPHANT)
-    await box.events(CardOn("04FF"))
+    await box.events(TagOn("04FF"))
     assert box.controller.last_unknown_uid == "04FF"
-    await box.events(CardOff("04FF"))
+    await box.events(TagOff("04FF"))
     assert box.music.calls == []
     assert box.controller.last_unknown_uid is None
 
 
-async def test_unknown_card_within_the_debounce_is_not_a_swap():
+async def test_unknown_tag_within_the_debounce_is_not_a_swap():
     box = Box(ELEPHANT)
-    await box.events(CardOn("04AA"), CardOff("04AA"), CardOn("04FF"))
+    await box.events(TagOn("04AA"), TagOff("04AA"), TagOn("04FF"))
     assert box.controller.removal_pending and box.controller.current == ELEPHANT
     box.music.positions["library://playlist/12"] = Position(1, 1.0)
     await box.scheduler.fire()
@@ -550,7 +548,7 @@ async def test_unknown_card_within_the_debounce_is_not_a_swap():
 async def test_music_failure_is_logged_not_raised(caplog):
     box = Box(ELEPHANT)
     box.music.fail = True
-    await box.events(CardOn("04AA"))
+    await box.events(TagOn("04AA"))
     assert "not connected" in caplog.text
     await box.events(ReaderStatus(False))  # still handling events afterwards
 

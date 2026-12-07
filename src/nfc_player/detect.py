@@ -1,4 +1,4 @@
-"""What "Figur verknüpfen" would link: the target queue's state -> one card's content, or a refusal.
+"""What "Figur verknüpfen" would link: the target queue's state -> one tag's content, or a refusal.
 
 The rule (README.md#link-page), read from MA server 2.10.5, where `PlayerQueue.sources` carries
 only container items (album, playlist, ...), never a single track or audiobook:

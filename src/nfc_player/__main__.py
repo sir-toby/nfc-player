@@ -9,7 +9,6 @@ import sys
 import aiohttp
 from aiohttp import web
 
-from .cards import CardStore
 from .config import ConfigError, load_settings
 from .health import create_app
 from .linkpage import OnReader, add_link_page
@@ -17,6 +16,7 @@ from .music import MusicAssistant, QueueChanged
 from .player import Controller
 from .reader import Event, Reader
 from .state import PositionStore
+from .tags import TagStore
 
 log = logging.getLogger("nfc_player")
 
@@ -24,7 +24,7 @@ log = logging.getLogger("nfc_player")
 async def run() -> None:
     settings = load_settings()
     loop = asyncio.get_running_loop()
-    # Card events and MA queue updates share one queue, so the controller sees them in order.
+    # Tag events and MA queue updates share one queue, so the controller sees them in order.
     events: asyncio.Queue[Event | QueueChanged] = asyncio.Queue()
 
     music = MusicAssistant(
@@ -33,12 +33,12 @@ async def run() -> None:
         settings.ma_player_id,
         on_queue_change=events.put_nowait,
     )
-    cards = CardStore(settings.cards_file)  # one instance: a link is seen by the next card at once
+    tags = TagStore(settings.tags_file)  # one instance: a link is seen by the next tag at once
     controller = Controller(
-        cards,
+        tags,
         music,
         PositionStore(settings.state_file),
-        debounce=settings.card_remove_debounce_seconds,
+        debounce=settings.tag_remove_debounce_seconds,
         resume_window=settings.resume_window_minutes * 60,
         repeat_types=settings.repeat_types,
     )
@@ -53,7 +53,7 @@ async def run() -> None:
 
     # No access log: the Docker healthcheck alone would write a line every 30 s to the SD card.
     app = create_app(music.down_for, lambda: reader.present)
-    add_link_page(app, cards, music, on_reader, lambda: reader.present)
+    add_link_page(app, tags, music, on_reader, lambda: reader.present)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", settings.http_port).start()
@@ -68,7 +68,7 @@ async def run() -> None:
         log.info("nfc-player running, target player %s", settings.ma_player_id)
 
         async def consume() -> None:
-            # A card already on the reader is reported at once, before MA is connected; held
+            # A tag already on the reader is reported at once, before MA is connected; held
             # back here, its event plays (or adopts) as soon as the connection is up.
             while True:
                 event = await events.get()

@@ -103,7 +103,7 @@ class MusicAssistant:
         so the index exists when `play_index` follows; the first item may sound for a moment.
 
         `repeat` sets the queue's repeat mode (all / off) first, None leaves it. Autoplay is
-        always switched off: a card plays its content and nothing MA picks after it.
+        always switched off: a tag plays its content and nothing MA picks after it.
         `from_start` overrides a resume position kept by the provider (a finished
         Audiobookshelf book would resume at its end): `start_position=0` where the server has
         it, else a jump to the first item at second 0.
@@ -152,7 +152,7 @@ class MusicAssistant:
         """Where the queue is in `uri`, from the client's cached queue state.
 
         None if the queue plays something else (changed in the MA app, say): then there is
-        nothing to save for this card, and its last good position must stay. A queue that
+        nothing to save for this tag, and its last good position must stay. A queue that
         ran to its end resumes from the start.
         """
         queue = self._require_client().player_queues.get(self.player_id)

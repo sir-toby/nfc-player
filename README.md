@@ -4,7 +4,7 @@ A Toniebox-style player: put a figure on the box and its music, audiobook or rad
 
 - **Work:** [issues](https://github.com/sir-toby/nfc-player/issues), slices under [#1](https://github.com/sir-toby/nfc-player/issues/1).
 
-**Status:** card on plays, card off stops after a debounce, music resumes per card ([#6](https://github.com/sir-toby/nfc-player/issues/6)), end of content per type ([#9](https://github.com/sir-toby/nfc-player/issues/9)), the MA app can take over ([#10](https://github.com/sir-toby/nfc-player/issues/10)). Cards are linked on the service's own page ([link page](#link-page), [#11](https://github.com/sir-toby/nfc-player/issues/11)). No buttons yet.
+**Status:** tag on plays, tag off stops after a debounce, music resumes per tag ([#6](https://github.com/sir-toby/nfc-player/issues/6)), end of content per type ([#9](https://github.com/sir-toby/nfc-player/issues/9)), the MA app can take over ([#10](https://github.com/sir-toby/nfc-player/issues/10)). Tags are linked on the service's own page ([link page](#link-page), [#11](https://github.com/sir-toby/nfc-player/issues/11)). No buttons yet.
 
 ## Shape
 
@@ -12,10 +12,10 @@ One `asyncio` process (`src/nfc_player/`):
 
 | Module | Job |
 |---|---|
-| `reader.py` | pyscard's `CardMonitor` + `ReaderMonitor` (threads) → `CardOn` / `CardOff` / `ReaderStatus` events. Reads only the UID (`FF CA 00 00 00`); switches the ACR1552U buzzer off on every reader that appears |
-| `cards.py` | `/data/cards.yaml`: UID → `type`, `uri`, `name`, `label`. Written by the link page, re-read when it changes on disk |
-| `player.py` | What an event does: card on → play or resume, card off → debounce, then save position + stop; different card → swap at once; unknown card → log only; queue update → follow the card's content, see it end, detach the card when the MA app takes over |
-| `state.py` | `/data/state.json`: position per music card (and "ended" flags), written atomically on events only |
+| `reader.py` | pyscard's `CardMonitor` + `ReaderMonitor` (threads) → `TagOn` / `TagOff` / `ReaderStatus` events. Reads only the UID (`FF CA 00 00 00`); switches the ACR1552U buzzer off on every reader that appears |
+| `tags.py` | `/data/tags.yaml`: UID → `type`, `uri`, `name`, `label`. Written by the link page, re-read when it changes on disk |
+| `player.py` | What an event does: tag on → play or resume, tag off → debounce, then save position + stop; different tag → swap at once; unknown tag → log only; queue update → follow the tag's content, see it end, detach the tag when the MA app takes over |
+| `state.py` | `/data/state.json`: position per music tag (and "ended" flags), written atomically on events only |
 | `music.py` | The MA WebSocket, reconnected with backoff; play/resume with repeat mode and autoplay off, stop, the queue position from the client's cache; the target queue's updates → `QueueChanged` events on the same queue as the reader's |
 | `detect.py` | What the link page would link: the target queue's state → content or refusal |
 | `linkpage.py` | The link page and its JSON API, on the same port as `/health` |
@@ -30,9 +30,9 @@ Environment variables; [`.env.example`](.env.example) lists them.
 | `MA_URL` | – (required) | Music Assistant WebSocket, e.g. `ws://<ma-host>:8095/ws` |
 | `MA_TOKEN` | – (required) | Long-lived token of the dedicated MA user |
 | `MA_PLAYER_ID` | – (required) | The one target player |
-| `NFC_PLAYER_DATA` | `/data` | Holds `cards.yaml` and `state.json` |
-| `CARD_REMOVE_DEBOUNCE_SECONDS` | `2` | A card lifted and put back within this time changes nothing |
-| `RESUME_WINDOW_MINUTES` | `30` | A music card placed again within this time resumes, later it starts over |
+| `NFC_PLAYER_DATA` | `/data` | Holds `tags.yaml` and `state.json` |
+| `TAG_REMOVE_DEBOUNCE_SECONDS` | `2` | A tag lifted and put back within this time changes nothing. |
+| `RESUME_WINDOW_MINUTES` | `30` | A music tag placed again within this time resumes, later it starts over |
 | `ON_END_PLAYLIST` | `repeat` | What happens when a playlist runs out: `repeat` (MA repeat mode *all*) or `stop` (repeat *off*) |
 | `ON_END_ALBUM` | `stop` | The same for albums |
 | `ON_END_TRACK` | `stop` | The same for single tracks |
@@ -41,26 +41,28 @@ Environment variables; [`.env.example`](.env.example) lists them.
 | `LOG_LEVEL` | `INFO` | |
 | `INPUT_GID` | – | Host `input` gid, joined by the service (entrypoint) |
 
-## cards.yaml
+## tags.yaml
 
-Owned by the service: the [link page](#link-page) writes it. See [`cards.example.yaml`](cards.example.yaml) for the format. UIDs are upper-case hex; `04:a1:…` is accepted too. A hand edit still works (no restart needed); an invalid file keeps the last good mapping and logs the error, and the link page refuses to write until it is fixed.
+Owned by the service: the [link page](#link-page) writes it. See [`tags.example.yaml`](tags.example.yaml) for the format. UIDs are upper-case hex; `04:a1:…` is accepted too. A hand edit still works (no restart needed); an invalid file keeps the last good mapping and logs the error, and the link page refuses to write until it is fixed.
 
-Writes are atomic (temp file in the same directory, fsync, `os.replace`) and serialized; the next card placed sees a new link at once.
+Writes are atomic (temp file in the same directory, fsync, `os.replace`) and serialized; the next tag placed sees a new link at once.
 
-## What a card does
+An older `cards.yaml` (the name before the rename) is not read; re-link the figures on the link page.
+
+## What a tag does
 
 | | |
 |---|---|
-| Card lifted | Playback continues for `CARD_REMOVE_DEBOUNCE_SECONDS`. Back in time: nothing happens. Otherwise: position saved (music only), then stop |
-| Other linked card placed meanwhile | Swap at once: the old card's position is saved, the new card plays |
+| Tag lifted | Playback continues for `TAG_REMOVE_DEBOUNCE_SECONDS`. Back in time: nothing happens. Otherwise: position saved (music only), then stop |
+| Other linked tag placed meanwhile | Swap at once: the old tag's position is saved, the new tag plays |
 | Music (`playlist`, `album`, `track`) | Last played less than `RESUME_WINDOW_MINUTES` ago: same queue item and second. Otherwise from the start |
 | `audiobook` | Played again; Audiobookshelf keeps the position |
 | `radio` | Played again (live) |
 | Every start | The queue's repeat mode is set per `ON_END_*` (the MA app may have changed it), MA's autoplay ("don't stop the music") is switched off |
-| Content ran out (`stop`) | Playback ends; the card is still attached. Next placement starts at the top, a finished audiobook too (once, overriding Audiobookshelf's position at the end) |
-| Other music started in the MA app | Last action wins: the card is detached. Its last position seen in the queue is saved; lifting it does nothing; placing it again resumes as usual. Pause, skip and volume from the app are simply adopted |
-| Unknown card | Logged only. Not a swap: a pending debounce runs out and stops as usual |
-| Service starts (deploy, restart) with a card on the reader | Card events wait until MA is connected, then run in order. If MA still plays that card's content, it is adopted without a command; otherwise it plays or resumes as usual |
+| Content ran out (`stop`) | Playback ends; the tag is still attached. Next placement starts at the top, a finished audiobook too (once, overriding Audiobookshelf's position at the end) |
+| Other music started in the MA app | Last action wins: the tag is detached. Its last position seen in the queue is saved; lifting it does nothing; placing it again resumes as usual. Pause, skip and volume from the app are simply adopted |
+| Unknown tag | Logged only. Not a swap: a pending debounce runs out and stops as usual |
+| Service starts (deploy, restart) with a tag on the reader | Tag events wait until MA is connected, then run in order. If MA still plays that tag's content, it is adopted without a command; otherwise it plays or resumes as usual |
 | Service stops within the debounce | The removal takes effect at once: position saved, then stop |
 
 Resume is `play_media(replace)` followed by `play_index(index, seek_position)`, so the first item may sound for a moment. With shuffle on in MA, the saved index points at a different item.
@@ -69,11 +71,11 @@ Resume is `play_media(replace)` followed by `play_index(index, seek_position)`, 
 
 `http://<box>:8080/` on the LAN, made for a phone. No login, no playback control, no search: the Music Assistant app is the picker.
 
-1. Put the card on the box. An unknown card starts nothing.
-2. In the MA app, start what the card should play on the box's player (`MA_PLAYER_ID`). The page shows live what would be linked.
-3. Press **Figur verknüpfen** (link card), optionally with a label (e.g. the figure). A card that is already linked shows **Verknüpfung ersetzen** (replace link); replacing keeps its label unless a new one is typed.
+1. Put the tag on the box. An unknown tag starts nothing.
+2. In the MA app, start what the tag should play on the box's player (`MA_PLAYER_ID`). The page shows live what would be linked.
+3. Press **Figur verknüpfen** (link tag), optionally with a label (e.g. the figure). A tag that is already linked shows **Verknüpfung ersetzen** (replace link); replacing keeps its label unless a new one is typed.
 
-The page also lists the cards, renames them (`label`; empty removes it) and removes them. The page asks again on the server at the moment of linking: the card must still lie on the box and the queue must still be linkable; type, URI and name always come from MA, never from the browser.
+The page also lists the tags, renames them (`label`; empty removes it) and removes them. The page asks again on the server at the moment of linking: the tag must still lie on the box and the queue must still be linkable; type, URI and name always come from MA, never from the browser.
 
 What is linked depends on the target queue:
 
@@ -92,25 +94,25 @@ API (JSON; the page uses it, `curl` works too):
 
 | | |
 |---|---|
-| `GET /api/state` | Card on the reader (UID, linked card or `null`), the detection result, a raw view of the queue fields the rule reads (`sources`, `items`, `current`, `current_origin`, `is_dynamic`, `item_origins`, …) and all cards. Never contains the MA token; `user:password@` in URLs is masked |
-| `POST /api/link` | `{"uid": "04…", "label": "optional"}`: links the card on the reader to what the queue holds now. 409 if that card is not on the box or the queue is refused |
+| `GET /api/state` | Tag on the reader (UID, linked tag or `null`), the detection result, a raw view of the queue fields the rule reads (`sources`, `items`, `current`, `current_origin`, `is_dynamic`, `item_origins`, …) and all tags. Never contains the MA token; `user:password@` in URLs is masked |
+| `POST /api/link` | `{"uid": "04…", "label": "optional"}`: links the tag on the reader to what the queue holds now. 409 if that tag is not on the box or the queue is refused |
 | `POST /api/rename` | `{"uid": "04…", "label": "…"}`; empty label removes it |
 | `POST /api/remove` | `{"uid": "04…"}` |
 
-POSTs must have `Content-Type: application/json` and, where the browser sends them, a same-origin `Origin` / `Sec-Fetch-Site`: a foreign web page can't make a browser on the LAN change cards. There is no login on purpose; anyone on the LAN can reach the port.
+POSTs must have `Content-Type: application/json` and, where the browser sends them, a same-origin `Origin` / `Sec-Fetch-Site`: a foreign web page can't make a browser on the LAN change tags. There is no login on purpose; anyone on the LAN can reach the port.
 
 ## state.json
 
-Written by the service only, next to `cards.yaml`; no need to edit it. Format and rules in [`state.py`](src/nfc_player/state.py):
+Written by the service only, next to `tags.yaml`; no need to edit it. Format and rules in [`state.py`](src/nfc_player/state.py):
 
 ```json
 {"version": 1, "positions": {"04A1B2C3D4E580": {"uri": "library://playlist/12", "index": 3, "elapsed": 61.5, "played_at": 1796572800.0}}}
 ```
 
-- Written only when a card leaves for good, is swapped or detached, or its content ends, never periodically (SD card), and atomically (temp file + `os.replace`).
+- Written only when a tag leaves for good, is swapped or detached, or its content ends, never periodically (SD card), and atomically (temp file + `os.replace`).
 - `"ended": true` (optional) marks content that ran to its end: the next placement starts at the top. Files without it load as before.
-- If the queue no longer plays the card's content at that moment (changed in the MA app), the last saved position is kept.
-- A position whose `uri` differs from the card's current `uri` in `cards.yaml` is ignored.
+- If the queue no longer plays the tag's content at that moment (changed in the MA app), the last saved position is kept.
+- A position whose `uri` differs from the tag's current `uri` in `tags.yaml` is ignored.
 - A missing or invalid file means "no positions" and is logged; the next save rewrites it.
 
 ## Health
@@ -132,7 +134,7 @@ Written by the service only, next to `cards.yaml`; no need to edit it. Format an
    sudo modprobe -r pn533_usb pn533 nfc
    ```
    Check: `lsmod | grep pn533` prints nothing. Do not run `pcscd` on the host as well.
-2. **Data directory** owned by uid 1000 (the link page creates `cards.yaml` in it): `sudo mkdir -p data && sudo chown 1000:1000 data`.
+2. **Data directory** owned by uid 1000 (the link page creates `tags.yaml` in it): `sudo mkdir -p data && sudo chown 1000:1000 data`.
 3. **Music Assistant token:** a dedicated MA user, long-lived token from *Settings → Profile*. It expires after 365 days.
 4. `cp .env.example .env` and fill it in, then:
 
@@ -167,9 +169,9 @@ pyscard is not needed for the tests: `reader.py` imports it only in `Reader.star
 - [ ] The buzzer-off escape command (`E0 00 00 21 01 <behaviour>`, bits 3–5 cleared). From ACS's [ACR1552U reference manual](https://www.acs.com.hk/en/download-manual/13474/REF-ACR1552U-Series-1.09.pdf) 1.09, 6.2.10; not yet tried on the device.
 - [ ] The beep stays off after a replug (the service re-sends it whenever the reader appears).
 - [ ] Removal latency (estimated 0.25–0.9 s).
-- [ ] Replugging the reader keeps cards working without a container restart.
+- [ ] Replugging the reader keeps tags working without a container restart.
 - [ ] A finished Audiobookshelf book starts at 0: `play_media(start_position=0)` (schema 102+), else `play_index(0, seek_position=0)` after `play_media`.
-- [ ] Takeover and end detection need the queue to report the card's URI (as a source, the current item or its album/playlist). A card whose URI never shows there is never detached and its end goes unnoticed; lifting it still stops.
+- [ ] Takeover and end detection need the queue to report the tag's URI (as a source, the current item or its album/playlist). A tag whose URI never shows there is never detached and its end goes unnoticed; lifting it still stops.
 
 ## To verify against the running MA
 

@@ -1,8 +1,8 @@
-"""The link page on the HTTP port: link the card on the reader to what the MA queue holds.
+"""The link page on the HTTP port: link the tag on the reader to what the MA queue holds.
 
 - `GET /`: the page; it polls `GET /api/state` about once a second.
-- `GET /api/state`: the card on the reader, what would be linked, a raw view of the queue fields
-  the rule reads (to check it against a running MA), and the linked cards.
+- `GET /api/state`: the tag on the reader, what would be linked, a raw view of the queue fields
+  the rule reads (to check it against a running MA), and the linked tags.
 - `POST /api/link`, `/api/rename`, `/api/remove`: JSON in, JSON out.
 
 No login and no playback control. The link is decided again on the server at submit time from
@@ -20,10 +20,10 @@ from urllib.parse import urlsplit
 
 from aiohttp import web
 
-from .cards import Card, CardsError, CardStore, normalize_uid
 from .detect import NOT_CONNECTED, Detection, Linkable, QueueSource, Refused, detect, read_queue
 from .music import NotConnectedError
-from .reader import CardOff, CardOn, Event, ReaderStatus
+from .reader import Event, ReaderStatus, TagOff, TagOn
+from .tags import Tag, TagsError, TagStore, normalize_uid
 
 log = logging.getLogger(__name__)
 
@@ -32,9 +32,9 @@ LABEL_MAX = 60
 
 
 class OnReader:
-    """The card on the reader now, fed the same events as the controller.
+    """The tag on the reader now, fed the same events as the controller.
 
-    Separate from the controller on purpose: the controller tracks what plays (a lifted card
+    Separate from the controller on purpose: the controller tracks what plays (a lifted tag
     stays current through the debounce), the page needs what lies on the box.
     """
 
@@ -43,9 +43,9 @@ class OnReader:
 
     def handle(self, event: Event) -> None:
         match event:
-            case CardOn(uid):
+            case TagOn(uid):
                 self.uid = normalize_uid(uid)
-            case CardOff(uid) if self.uid == normalize_uid(uid):
+            case TagOff(uid) if self.uid == normalize_uid(uid):
                 self.uid = None
             case ReaderStatus(False):
                 self.uid = None
@@ -67,7 +67,7 @@ Handler = Callable[[web.Request, dict[str, Any]], Awaitable[dict[str, Any]]]
 
 def add_link_page(
     app: web.Application,
-    cards: CardStore,
+    tags: TagStore,
     music: LinkMusic,
     on_reader: OnReader,
     reader_present: Callable[[], bool],
@@ -90,14 +90,14 @@ def add_link_page(
     async def state(_: web.Request) -> web.Response:
         queue, detection = await current()
         uid = on_reader.uid
-        card = cards.get(uid) if uid else None
+        tag = tags.get(uid) if uid else None
         body = {
             "ma_connected": music.connected,
             "reader_present": reader_present(),
-            "on_reader": None if uid is None else {"uid": uid, "card": _card(card)},
+            "on_reader": None if uid is None else {"uid": uid, "tag": _tag(tag)},
             "detection": _detection(detection),
             "queue": None if queue is None else queue.raw(),
-            "cards": [_card(c) for c in cards.all()],
+            "tags": [_tag(t) for t in tags.all()],
         }
         return web.json_response(scrub(body), headers=NO_STORE)
 
@@ -111,26 +111,26 @@ def add_link_page(
         _, detection = await current()
         if isinstance(detection, Refused):
             raise BadRequest(409, detection.reason)
-        card = cards.link(uid, detection.type, detection.uri, detection.name, label)
-        log.info("linked card %s to %s (%s)", uid, card.name, card.uri)
-        return {"card": _card(card), "warning": detection.warning}
+        tag = tags.link(uid, detection.type, detection.uri, detection.name, label)
+        log.info("linked tag %s to %s (%s)", uid, tag.name, tag.uri)
+        return {"tag": _tag(tag), "warning": detection.warning}
 
     async def rename(_: web.Request, body: dict[str, Any]) -> dict[str, Any]:
         uid = _uid(body)
         try:
-            card = cards.rename(uid, _label(body, required=True) or "")
+            tag = tags.rename(uid, _label(body, required=True) or "")
         except KeyError:
             raise BadRequest(404, f"Figur {uid} ist nicht verknüpft.") from None
-        log.info("renamed card %s to %r", uid, card.label)
-        return {"card": _card(card)}
+        log.info("renamed tag %s to %r", uid, tag.label)
+        return {"tag": _tag(tag)}
 
     async def remove(_: web.Request, body: dict[str, Any]) -> dict[str, Any]:
         uid = _uid(body)
         try:
-            cards.remove(uid)
+            tags.remove(uid)
         except KeyError:
             raise BadRequest(404, f"Figur {uid} ist nicht verknüpft.") from None
-        log.info("removed card %s", uid)
+        log.info("removed tag %s", uid)
         return {"removed": uid}
 
     def post(handler: Handler) -> Callable[[web.Request], Awaitable[web.Response]]:
@@ -142,13 +142,13 @@ def add_link_page(
                     result = await handler(request, body)
             except BadRequest as err:
                 return web.json_response({"error": str(err)}, status=err.status)
-            except CardsError as err:
-                message = f"cards.yaml ist ungültig. Korrigiere oder lösche die Datei zuerst: {err}"
+            except TagsError as err:
+                message = f"tags.yaml ist ungültig. Korrigiere oder lösche die Datei zuerst: {err}"
                 return web.json_response({"error": message}, status=409)
             except OSError as err:
-                log.error("could not write cards.yaml: %s", err)
+                log.error("could not write tags.yaml: %s", err)
                 return web.json_response(
-                    {"error": "cards.yaml konnte nicht geschrieben werden."}, status=500
+                    {"error": "tags.yaml konnte nicht geschrieben werden."}, status=500
                 )
             return web.json_response(scrub(result))
 
@@ -212,8 +212,8 @@ def _label(body: dict[str, Any], *, required: bool) -> str | None:
     return label
 
 
-def _card(card: Card | None) -> dict[str, Any] | None:
-    return None if card is None else asdict(card)
+def _tag(tag: Tag | None) -> dict[str, Any] | None:
+    return None if tag is None else asdict(tag)
 
 
 def _detection(detection: Detection) -> dict[str, Any]:
@@ -228,7 +228,7 @@ _USERINFO = re.compile(r"(://)[^/@\s]+@")
 def scrub(value: Any) -> Any:
     """Drop `user:password@` from any URL-like string: a radio stream URL may carry one.
 
-    The MA token never gets here (the page reads only the queue and cards.yaml); this guards
+    The MA token never gets here (the page reads only the queue and tags.yaml); this guards
     against credentials inside media URIs.
     """
     if isinstance(value, str):
@@ -259,7 +259,7 @@ TYPE_NAMES = {
     "radio": "Radiosender",
 }
 
-# User-facing texts are German; code, API and JSON keys stay English ("card" = "Figur").
+# User-facing texts are German; code, API and JSON keys stay English ("tag" = "Figur").
 PAGE = """<!doctype html>
 <html lang="de">
 <head>
@@ -267,19 +267,19 @@ PAGE = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>nfc-player: Figuren verknüpfen</title>
 <style>
-:root{--bg:#f6f5f2;--fg:#1d1d1b;--muted:#5f5e5a;--card:#fff;--line:#dedcd6;--accent:#2f6fde;
+:root{--bg:#f6f5f2;--fg:#1d1d1b;--muted:#5f5e5a;--surface:#fff;--line:#dedcd6;--accent:#2f6fde;
 --ok:#1f8a4c;--warn:#b86e00;--bad:#c0392b;--off:#e9e7e2;--on-color:#fff}
 @media (prefers-color-scheme:dark){:root{--bg:#161615;--fg:#ecebe7;--muted:#a3a29c;
---card:#22211f;--line:#383733;--accent:#6c9cff;--ok:#4cc27e;--warn:#e0a040;--bad:#ff6b5b;
+--surface:#22211f;--line:#383733;--accent:#6c9cff;--ok:#4cc27e;--warn:#e0a040;--bad:#ff6b5b;
 --off:#2e2d2a;--on-color:#161615}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,sans-serif}
 main{max-width:640px;margin:auto;padding:12px}
-.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;
 margin-bottom:12px}
 h1{font-size:19px;margin:0 0 4px}h2{font-size:16px;margin:0 0 8px}
 .muted{color:var(--muted);font-size:14px}
-button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);
+button{font:inherit;border:1px solid var(--line);background:var(--surface);color:var(--fg);
 border-radius:8px;padding:8px 12px;min-height:44px;cursor:pointer}
 button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-color);
 font-weight:600;padding:12px 18px;width:100%}
@@ -303,7 +303,7 @@ display:grid;place-items:center;font-weight:600}
 .ok{background:color-mix(in srgb,var(--ok) 14%,transparent)}
 .warn{background:color-mix(in srgb,var(--warn) 16%,transparent)}
 .bad{background:color-mix(in srgb,var(--bad) 14%,transparent)}
-.tag{font-size:12px;padding:1px 6px;border-radius:99px;border:1px solid var(--line);
+.pill{font-size:12px;padding:1px 6px;border-radius:99px;border:1px solid var(--line);
 color:var(--muted);white-space:nowrap}
 .list{list-style:none;margin:0;padding:0}
 .list li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;
@@ -314,7 +314,7 @@ pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:
 font-size:12px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 summary{cursor:pointer;min-height:44px;padding:12px 0}
 dialog{width:min(440px,calc(100% - 32px));border:1px solid var(--line);border-radius:12px;
-padding:16px;background:var(--card);color:var(--fg)}
+padding:16px;background:var(--surface);color:var(--fg)}
 dialog::backdrop{background:rgb(0 0 0 / .5)}
 dialog h2{font-size:18px}
 dialog p{margin:0 0 12px}
@@ -330,7 +330,7 @@ dialog .actions button{flex:1}
   <div class="muted" id="status">Wird geladen …</div>
   <ol class="steps">
     <li id="s1"><span class="n">1</span><div class="body"><b>Lege die Figur auf die Box</b>
-      <div class="muted" id="cardText"></div></div></li>
+      <div class="muted" id="tagText"></div></div></li>
     <li id="s2"><span class="n">2</span><div class="body">
       <b>Starte den Inhalt in der Music-Assistant-App</b>
       <div class="muted">Auf dem Player der Box: eine Playlist, ein Album, einen einzelnen
@@ -346,9 +346,9 @@ dialog .actions button{flex:1}
   </ol>
 </div>
 <div class="panel">
-  <h2 id="cardsHeading" tabindex="-1">Figuren</h2>
+  <h2 id="tagsHeading" tabindex="-1">Figuren</h2>
   <div class="muted" id="empty">Noch keine Figuren.</div>
-  <ul class="list" id="cards"></ul>
+  <ul class="list" id="tags"></ul>
 </div>
 <div class="panel">
   <details><summary class="muted">Was Music Assistant meldet</summary>
@@ -380,12 +380,12 @@ dialog .actions button{flex:1}
 const TYPES = TYPE_NAMES_JSON;
 const $ = id => document.getElementById(id);
 const NO_ANSWER = 'Die Box antwortet nicht.';
-let state = null, busy = false, cardsKey = '';
-// The card and button a dialog was opened for: {uid, action}.
+let state = null, busy = false, tagsKey = '';
+// The tag and button a dialog was opened for: {uid, action}.
 let dialogFor = null;
 
-function el(tag, text, cls) {
-  const e = document.createElement(tag);
+function el(name, text, cls) {
+  const e = document.createElement(name);
   if (text !== undefined) e.textContent = text;
   if (cls) e.className = cls;
   return e;
@@ -395,7 +395,7 @@ function show(id, text, cls) {
   e.textContent = text || '';
   e.className = 'verdict ' + (cls || '');
 }
-function title(card) { return card.label || card.name; }
+function title(tag) { return tag.label || tag.name; }
 function typeName(type) { return TYPES[type] || type; }
 
 async function post(path, body) {
@@ -413,16 +413,16 @@ function render() {
   const s = state, on = s.on_reader, d = s.detection;
   $('status').textContent = 'Music Assistant ' + (s.ma_connected ? 'verbunden' : 'nicht verbunden')
     + ' \\u00b7 ' + (s.reader_present ? 'Leser bereit' : 'kein Leser');
-  $('cardText').textContent = !on
+  $('tagText').textContent = !on
     ? 'Lege die neue Figur auf die Box. Eine unbekannte Figur spielt nichts.'
-    : on.card
-    ? 'Figur ' + on.uid + ' liegt auf der Box und ist mit \\u201e' + title(on.card)
-      + '\\u201c (' + typeName(on.card.type) + ') verknüpft. Neu verknüpfen ersetzt das.'
+    : on.tag
+    ? 'Figur ' + on.uid + ' liegt auf der Box und ist mit \\u201e' + title(on.tag)
+      + '\\u201c (' + typeName(on.tag.type) + ') verknüpft. Neu verknüpfen ersetzt das.'
     : 'Figur ' + on.uid + ' liegt auf der Box und ist noch nicht verknüpft.';
   const pick = $('pick');
   pick.replaceChildren();
   if (d.linkable) {
-    pick.append(el('b', d.name), ' ', el('span', typeName(d.type), 'tag'));
+    pick.append(el('b', d.name), ' ', el('span', typeName(d.type), 'pill'));
     show('verdict', d.warning, d.warning ? 'warn' : '');
   } else {
     show('verdict', d.reason, on ? 'bad' : '');
@@ -431,29 +431,29 @@ function render() {
   $('s2').className = !on ? 'todo' : d.linkable ? 'done' : 'current';
   $('s3').className = on && d.linkable ? 'current' : 'todo';
   const button = $('link');
-  button.textContent = on && on.card ? 'Verknüpfung ersetzen' : 'Figur verknüpfen';
+  button.textContent = on && on.tag ? 'Verknüpfung ersetzen' : 'Figur verknüpfen';
   button.disabled = busy || !on || !d.linkable;
-  renderCards(s.cards, on ? on.uid : null);
+  renderTags(s.tags, on ? on.uid : null);
   $('raw').textContent = JSON.stringify(s.queue, null, 2);
 }
 
-function renderCards(cards, onUid) {
-  const key = JSON.stringify([cards, onUid]);
-  if (key === cardsKey) return;
-  cardsKey = key;
-  $('empty').hidden = cards.length > 0;
-  $('cards').replaceChildren(...cards.map(card => {
+function renderTags(tags, onUid) {
+  const key = JSON.stringify([tags, onUid]);
+  if (key === tagsKey) return;
+  tagsKey = key;
+  $('empty').hidden = tags.length > 0;
+  $('tags').replaceChildren(...tags.map(tag => {
     const li = el('li'), info = el('div', undefined, 'info');
-    info.append(el('b', title(card)));
-    if (card.uid === onUid) info.append(' ', el('span', 'auf der Box', 'tag'));
-    const details = [card.uid, typeName(card.type)].concat(card.label ? [card.name] : []);
+    info.append(el('b', title(tag)));
+    if (tag.uid === onUid) info.append(' ', el('span', 'auf der Box', 'pill'));
+    const details = [tag.uid, typeName(tag.type)].concat(tag.label ? [tag.name] : []);
     info.append(el('div', details.join(' \\u00b7 '), 'muted'));
     const rename = el('button', 'Umbenennen'), remove = el('button', 'Entfernen');
-    rename.dataset.uid = remove.dataset.uid = card.uid;
+    rename.dataset.uid = remove.dataset.uid = tag.uid;
     rename.dataset.action = 'rename';
     remove.dataset.action = 'remove';
-    rename.onclick = () => openRename(card);
-    remove.onclick = () => openRemove(card);
+    rename.onclick = () => openRename(tag);
+    remove.onclick = () => openRemove(tag);
     const row = el('div', undefined, 'row');
     row.append(rename, remove);
     li.append(info, row);
@@ -464,19 +464,19 @@ function renderCards(cards, onUid) {
 // Dialogs: static elements outside the polled list, so a re-render never touches them.
 const renameDialog = $('renameDialog'), removeDialog = $('removeDialog');
 
-function openRename(card) {
-  dialogFor = {uid: card.uid, action: 'rename'};
+function openRename(tag) {
+  dialogFor = {uid: tag.uid, action: 'rename'};
   show('renameError', '');
-  $('renameInput').value = card.label || '';
+  $('renameInput').value = tag.label || '';
   renameDialog.showModal();
   $('renameInput').focus();
   $('renameInput').select();
 }
 
-function openRemove(card) {
-  dialogFor = {uid: card.uid, action: 'remove'};
+function openRemove(tag) {
+  dialogFor = {uid: tag.uid, action: 'remove'};
   show('removeError', '');
-  $('removeText').textContent = '\\u201e' + title(card) + '\\u201c entfernen? Die Figur spielt '
+  $('removeText').textContent = '\\u201e' + title(tag) + '\\u201c entfernen? Die Figur spielt '
     + 'danach nichts mehr, bis sie neu verknüpft wird.';
   removeDialog.showModal();
   removeDialog.querySelector('.cancel').focus();
@@ -519,9 +519,9 @@ for (const dialog of [renameDialog, removeDialog]) {
     dialogFor = null;
     await refresh();
     if (!from || document.querySelector('dialog[open]')) return;
-    const button = [...document.querySelectorAll('#cards button')].find(
+    const button = [...document.querySelectorAll('#tags button')].find(
       b => b.dataset.uid === from.uid && b.dataset.action === from.action);
-    (button || $('cardsHeading')).focus();
+    (button || $('tagsHeading')).focus();
   });
 }
 
@@ -533,7 +533,7 @@ $('link').onclick = async () => {
   if (label) body.label = label;
   try {
     const r = await post('api/link', body);
-    const text = 'Verknüpft: ' + title(r.card) + '.' + (r.warning ? ' ' + r.warning : '');
+    const text = 'Verknüpft: ' + title(r.tag) + '.' + (r.warning ? ' ' + r.warning : '');
     show('result', text, r.warning ? 'warn' : 'ok');
     $('label').value = '';
   } catch (e) { show('result', e.message, 'bad'); }

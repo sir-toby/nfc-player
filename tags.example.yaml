@@ -1,7 +1,7 @@
-# Copy to /data/cards.yaml. UIDs: as logged by "unknown card <UID>" when a card is placed.
+# Copy to /data/tags.yaml. UIDs: as logged by "unknown tag <UID>" when a tag is placed.
 # Types: playlist, album, track, audiobook, radio. URIs as Music Assistant names them.
 version: 1
-cards:
+tags:
   04A1B2C3D4E580:
     type: playlist
     uri: library://playlist/12
