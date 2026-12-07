@@ -3,14 +3,14 @@ from types import SimpleNamespace
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
-from music_assistant_models.enums import MediaType, PlaybackState
+from music_assistant_models.enums import EventType, MediaType, PlaybackState, RepeatMode
 from music_assistant_models.errors import AuthenticationFailed
 from music_assistant_models.media_items import ItemMapping, Track
 from music_assistant_models.player_queue import PlayerQueue
 from music_assistant_models.queue_item import QueueItem, QueueItemOrigin
 
 from nfc_player.health import create_app
-from nfc_player.music import MusicAssistant, NotConnectedError
+from nfc_player.music import MusicAssistant, NotConnectedError, QueueChanged
 from nfc_player.state import Position
 
 
@@ -25,8 +25,15 @@ class FakeClock:
 class FakeClient:
     """Stands in for MusicAssistantClient: connects, then stays up until `close()`."""
 
-    def __init__(self, error: Exception | None = None, players: tuple[str, ...] = ("pi4",)):
+    def __init__(
+        self,
+        error: Exception | None = None,
+        players: tuple[str, ...] = ("pi4",),
+        schema: int = 130,
+    ):
         self.error = error
+        self.server_info = SimpleNamespace(schema_version=schema)
+        self.listeners: list[tuple] = []
         self.closed = asyncio.Event()
         self.disconnected = False
         self.calls: list[tuple] = []
@@ -36,8 +43,30 @@ class FakeClient:
             play_media=self._play_media,
             play_index=self._play_index,
             stop=self._stop,
+            repeat=self._record("repeat"),
+            autoplay=self._record("autoplay"),
+            dont_stop_the_music=self._record("dont_stop_the_music"),
             get=self.queues.get,
         )
+
+    def subscribe(self, callback, event_filter=None, id_filter=None):
+        self.listeners.append((callback, event_filter, id_filter))
+        return lambda: self.listeners.remove((callback, event_filter, id_filter))
+
+    def emit(self, event_type: EventType, queue_id: str = "pi4") -> None:
+        """Deliver an event the way the client does, to every matching listener."""
+        for callback, event_filter, id_filter in list(self.listeners):
+            if event_filter is not None and event_type not in event_filter:
+                continue
+            if id_filter is not None and queue_id not in id_filter:
+                continue
+            callback(SimpleNamespace(event=event_type, object_id=queue_id))
+
+    def _record(self, name):
+        async def command(queue_id, value):
+            self.calls.append((name, queue_id, getattr(value, "value", value)))
+
+        return command
 
     async def start_listening(self, ready: asyncio.Event) -> None:
         if self.error:
@@ -48,8 +77,9 @@ class FakeClient:
     async def disconnect(self) -> None:
         self.disconnected = True
 
-    async def _play_media(self, queue_id, media, option):
-        self.calls.append(("play_media", queue_id, media, option.value))
+    async def _play_media(self, queue_id, media, option, start_position=None):
+        call = ("play_media", queue_id, media, option.value)
+        self.calls.append(call if start_position is None else (*call, start_position))
 
     async def _play_index(self, queue_id, index, seek_position=0):
         self.calls.append(("play_index", queue_id, index, seek_position))
@@ -74,6 +104,7 @@ async def test_connected_client_plays_and_stops_on_the_player_queue():
     await ma.play("library://playlist/12")
     await ma.stop()
     assert client.calls == [
+        ("autoplay", "pi4", False),  # no cached queue: switched off to be sure
         ("play_media", "pi4", "library://playlist/12", "replace"),
         ("stop", "pi4"),
     ]
@@ -144,6 +175,7 @@ def connected_ma(client: FakeClient, wall: float = WALL) -> MusicAssistant:
 
 async def test_resume_replaces_the_queue_then_jumps_to_index_and_second():
     client = FakeClient()
+    client.queues["pi4"] = queue()
     ma = connected_ma(client)
     await ma.play("library://playlist/12", Position(3, 61.7))
     assert client.calls == [
@@ -155,6 +187,7 @@ async def test_resume_replaces_the_queue_then_jumps_to_index_and_second():
 @pytest.mark.parametrize("start", [None, Position(0, 0.4)])
 async def test_play_from_the_start_is_one_command(start):
     client = FakeClient()
+    client.queues["pi4"] = queue()
     await connected_ma(client).play("library://album/3", start)
     assert client.calls == [("play_media", "pi4", "library://album/3", "replace")]
 
@@ -212,6 +245,98 @@ def test_no_position_when_the_queue_does_not_play_the_card(state):
     if state is not None:
         client.queues["pi4"] = state
     assert connected_ma(client).position("library://playlist/12") is None
+
+
+# Queue settings for card playback (#9)
+
+
+@pytest.mark.parametrize(
+    ("repeat", "cached", "expected"),
+    [
+        (True, RepeatMode.OFF, [("repeat", "pi4", "all")]),
+        (False, RepeatMode.ALL, [("repeat", "pi4", "off")]),
+        (True, RepeatMode.ALL, []),  # already set: no command
+        (None, RepeatMode.ONE, []),  # radio: left as it is
+    ],
+)
+async def test_repeat_mode_is_set_before_the_content(repeat, cached, expected):
+    client = FakeClient()
+    client.queues["pi4"] = queue(repeat_mode=cached)
+    await connected_ma(client).play("library://album/3", repeat=repeat)
+    assert client.calls == [*expected, ("play_media", "pi4", "library://album/3", "replace")]
+
+
+@pytest.mark.parametrize(("schema", "command"), [(130, "autoplay"), (100, "dont_stop_the_music")])
+async def test_autoplay_is_switched_off_for_card_playback(schema, command):
+    client = FakeClient(schema=schema)
+    client.queues["pi4"] = queue(autoplay_enabled=True)
+    await connected_ma(client).play("library://track/5")
+    assert client.calls[0] == (command, "pi4", False)
+
+
+async def test_from_start_overrides_the_providers_resume_position():
+    client = FakeClient(schema=130)
+    client.queues["pi4"] = queue()
+    await connected_ma(client).play("abs://audiobook/7", from_start=True)
+    assert client.calls == [("play_media", "pi4", "abs://audiobook/7", "replace", 0.0)]
+
+
+async def test_from_start_on_an_older_server_jumps_to_the_first_item():
+    client = FakeClient(schema=101)
+    client.queues["pi4"] = queue()
+    await connected_ma(client).play("abs://audiobook/7", from_start=True)
+    assert client.calls == [
+        ("play_media", "pi4", "abs://audiobook/7", "replace"),
+        ("play_index", "pi4", 0, 0),
+    ]
+
+
+# Queue updates for the controller (#10)
+
+
+async def test_queue_updates_reach_the_callback_from_each_connection():
+    updates: list[QueueChanged] = []
+    clients = [FakeClient(), FakeClient()]
+    factory = iter(clients)
+    ma = MusicAssistant(
+        "ws://ma/ws",
+        "t",
+        "pi4",
+        client_factory=lambda *a: next(factory),
+        wall_clock=lambda: WALL,
+        on_queue_change=updates.append,
+    )
+    for client in clients:
+        client.queues["pi4"] = queue()
+        task = asyncio.create_task(ma._connect_once(None))
+        await until_connected(ma)
+        # One at connect: the queue may have changed while the box was disconnected.
+        assert updates.pop() == QueueChanged(
+            frozenset({"library://playlist/12"}), False, False, Position(3, 60.0)
+        )
+        client.queues["pi4"] = queue(sources=[], state=PlaybackState.PLAYING)
+        client.emit(EventType.QUEUE_UPDATED)
+        client.emit(EventType.QUEUE_TIME_UPDATED)
+        client.emit(EventType.QUEUE_UPDATED, queue_id="kitchen")  # another player's queue
+        assert updates == [QueueChanged(frozenset(), True, False, Position(3, 60.0))] * 2
+        updates.clear()
+        client.closed.set()
+        await task
+
+    clients[0].emit(EventType.QUEUE_UPDATED)  # a client from an old connection is ignored
+    assert updates == []
+
+
+async def test_queue_update_of_a_finished_queue_is_at_the_top():
+    updates: list[QueueChanged] = []
+    client = FakeClient()
+    ma = connected_ma(client)
+    ma._on_queue_change = updates.append
+    client.queues["pi4"] = queue(ended=True, state=PlaybackState.IDLE, current_index=11)
+    ma._queue_changed(client)
+    assert updates == [
+        QueueChanged(frozenset({"library://playlist/12"}), False, True, Position(0, 0.0))
+    ]
 
 
 async def test_down_time_counts_from_start_and_from_loss():

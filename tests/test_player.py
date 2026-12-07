@@ -1,8 +1,10 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 
+import pytest
+
 from nfc_player.cards import Card, normalize_uid
-from nfc_player.music import NotConnectedError
+from nfc_player.music import NotConnectedError, QueueChanged
 from nfc_player.player import Controller, call_later
 from nfc_player.reader import CardOff, CardOn, ReaderStatus
 from nfc_player.state import CardPosition, Position
@@ -11,6 +13,8 @@ ELEPHANT = Card("04AA", "playlist", "library://playlist/12", "Kinderlieder")
 LION = Card("04CC", "album", "library://album/3", "Löwenzahn")
 BOOK = Card("04BB", "audiobook", "abs://audiobook/7", "Grüffelo")
 RADIO = Card("04DD", "radio", "library://radio/1", "Klassik Radio")
+SONG = Card("04EE", "track", "library://track/5", "Schlaflied")
+FOREIGN = "library://album/99"  # started in the MA app
 
 NOW = 1_800_000_000.0
 
@@ -30,11 +34,20 @@ class FakeMusic:
         # What the queue reports per uri; a uri missing here means "queue plays something else".
         self.positions: dict[str, Position] = {}
         self.now_playing: str | None = None  # uri MA plays without us having asked
+        self.options: list[dict] = []  # repeat / from_start of each play, kept out of `calls`
 
-    async def play(self, uri: str, start: Position | None = None) -> None:
+    async def play(
+        self,
+        uri: str,
+        start: Position | None = None,
+        *,
+        repeat: bool | None = None,
+        from_start: bool = False,
+    ) -> None:
         if self.fail:
             raise NotConnectedError("not connected")
         self.calls.append(("play", uri, start))
+        self.options.append({"repeat": repeat, "from_start": from_start})
 
     async def stop(self) -> None:
         self.calls.append(("stop",))
@@ -93,7 +106,9 @@ class FakeClock:
 class Box:
     """A controller wired to fakes."""
 
-    def __init__(self, *cards: Card, **saved: CardPosition) -> None:
+    def __init__(
+        self, *cards: Card, repeat_types=frozenset({"playlist"}), **saved: CardPosition
+    ) -> None:
         self.music = FakeMusic()
         self.positions = FakePositions(**saved)
         self.scheduler = FakeScheduler()
@@ -104,6 +119,7 @@ class Box:
             self.positions,
             debounce=2.0,
             resume_window=30 * 60.0,
+            repeat_types=repeat_types,
             clock=self.clock,
             schedule=self.scheduler,
         )
@@ -314,6 +330,198 @@ async def test_radio_is_always_live():
         ("play", "library://radio/1", None),
     ]
     assert box.positions.writes == 0
+
+
+# End of content (#9)
+
+
+def plays(uri: str, index: int = 0, elapsed: float = 0.0, **state) -> QueueChanged:
+    """A queue update: MA's queue filled from `uri`, playing unless told otherwise."""
+    fields = {"playing": True, "ended": False} | state
+    position = Position(0, 0.0) if fields["ended"] else Position(index, elapsed)
+    return QueueChanged(frozenset({uri}), fields["playing"], fields["ended"], position)
+
+
+def ended(uri: str) -> QueueChanged:
+    return plays(uri, playing=False, ended=True)
+
+
+TAKEOVER = plays(FOREIGN, 0, 5.0)
+
+
+@pytest.mark.parametrize(
+    ("card", "repeat"),
+    [(ELEPHANT, True), (LION, False), (SONG, False), (BOOK, False), (RADIO, None)],
+)
+async def test_start_sets_the_repeat_mode_of_the_cards_type(card, repeat):
+    box = Box(card)
+    await box.events(CardOn(card.uid))
+    assert box.music.options == [{"repeat": repeat, "from_start": False}]
+
+
+async def test_repeat_per_type_is_configurable():
+    box = Box(ELEPHANT, LION, repeat_types=frozenset({"album"}))
+    await box.events(CardOn("04CC"), CardOn("04AA"))
+    assert [o["repeat"] for o in box.music.options] == [True, False]
+
+
+@pytest.mark.parametrize(
+    "card", [LION, SONG, ELEPHANT]
+)  # a playlist ends if the app set repeat off
+async def test_ended_music_starts_at_the_top_next_time(card):
+    saved = CardPosition(card.uri, 4, 30.0, NOW - 60)
+    box = Box(card, **{card.uid: saved})
+    await box.events(CardOn(card.uid), plays(card.uri, 9, 170.0), ended(card.uri), ended(card.uri))
+    assert box.positions.saved[card.uid] == CardPosition(card.uri, 0, 0.0, NOW, ended=True)
+    assert box.positions.writes == 1  # once, not on every update while ended
+    assert box.controller.current == card  # the end is not a detach
+
+    await box.events(CardOff(card.uid))
+    await box.scheduler.fire()
+    box.clock.now += 60
+    await box.events(CardOn(card.uid))
+    assert box.music.calls[-1] == ("play", card.uri, None)
+
+
+async def test_finished_audiobook_starts_from_the_beginning_once():
+    box = Box(BOOK)
+    await box.events(CardOn("04BB"), plays(BOOK.uri, 0, 3000.0), ended(BOOK.uri))
+    assert box.positions.saved["04BB"].ended
+    await box.events(CardOff("04BB"))
+    await box.scheduler.fire()
+
+    box.clock.now += 3 * 24 * 3600  # long after any resume window
+    await box.events(CardOn("04BB"))
+    assert box.music.calls[-1] == ("play", BOOK.uri, None)
+    assert box.music.options[-1] == {"repeat": False, "from_start": True}
+    assert not box.positions.saved["04BB"].ended
+
+    await box.events(CardOff("04BB"))
+    await box.scheduler.fire()
+    await box.events(CardOn("04BB"))  # from here on Audiobookshelf resumes again
+    assert box.music.options[-1]["from_start"] is False
+
+
+async def test_radio_never_ends():
+    box = Box(RADIO)
+    await box.events(CardOn("04DD"), plays(RADIO.uri), ended(RADIO.uri))
+    assert box.positions.writes == 0
+
+
+async def test_ended_state_from_before_our_own_command_does_not_count():
+    box = Box(BOOK)
+    # The book ended earlier; updates on their way while it loads again still show that.
+    await box.events(CardOn("04BB"), ended(BOOK.uri))
+    assert box.positions.writes == 0
+
+
+# The MA app takes over (#10)
+
+
+async def test_takeover_detaches_and_saves_the_last_position_seen():
+    box = Box(ELEPHANT)
+    await box.events(CardOn("04AA"), plays(ELEPHANT.uri, 2, 30.0), plays(ELEPHANT.uri, 2, 41.0))
+    assert box.positions.writes == 0  # updates alone never write state.json
+    box.clock.now += 5
+    await box.events(TAKEOVER)
+    assert box.controller.current is None
+    assert box.positions.saved["04AA"] == CardPosition(ELEPHANT.uri, 2, 41.0, NOW + 5)
+
+    await box.events(CardOff("04AA"))
+    assert not box.controller.removal_pending and box.scheduler.timers == []
+    assert box.music.calls == [("play", ELEPHANT.uri, None)]  # no stop
+
+
+async def test_detached_card_placed_again_resumes():
+    box = Box(ELEPHANT)
+    await box.events(CardOn("04AA"), plays(ELEPHANT.uri, 2, 41.0), TAKEOVER, CardOff("04AA"))
+    box.clock.now += 10 * 60
+    await box.events(CardOn("04AA"))
+    assert box.music.calls[-1] == ("play", ELEPHANT.uri, Position(2, 41.0))
+    assert box.controller.current == ELEPHANT
+
+
+async def test_pause_and_skip_from_the_app_are_adopted():
+    box = Box(ELEPHANT)
+    await box.events(
+        CardOn("04AA"),
+        plays(ELEPHANT.uri, 2, 41.0),
+        plays(ELEPHANT.uri, 2, 45.0, playing=False),  # paused
+        plays(ELEPHANT.uri, 3, 0.0),  # skipped
+        plays(ELEPHANT.uri, 3, 12.0),
+    )
+    assert box.music.calls == [("play", ELEPHANT.uri, None)]
+    assert box.positions.writes == 0
+    assert box.controller.current == ELEPHANT
+
+    await box.events(TAKEOVER)
+    assert box.positions.saved["04AA"].position == Position(3, 12.0)
+
+
+async def test_no_detach_while_our_own_command_loads():
+    box = Box(ELEPHANT, LION)
+    await box.events(
+        CardOn("04CC"),
+        plays(LION.uri, 4, 20.0),
+        CardOn("04AA"),  # swap: the queue still shows the album for a moment
+        plays(LION.uri, 4, 22.0),
+        QueueChanged(frozenset(), False, False, None),  # emptied
+        plays(ELEPHANT.uri, 0, 0.0, playing=False),  # filled, not yet playing
+    )
+    assert box.controller.current == ELEPHANT and box.positions.writes == 0
+
+    await box.events(plays(ELEPHANT.uri, 0, 1.0), TAKEOVER)  # seen playing: guard lifted
+    assert box.controller.current is None
+    assert box.positions.saved["04AA"].position == Position(0, 1.0)
+
+
+async def test_queue_that_never_shows_the_card_never_detaches():
+    box = Box(ELEPHANT)
+    await box.events(CardOn("04AA"), TAKEOVER, TAKEOVER)
+    assert box.controller.current == ELEPHANT
+    await box.events(CardOff("04AA"))
+    await box.scheduler.fire()
+    assert box.music.calls[-1] == ("stop",)  # lifting stops, as before
+
+
+async def test_takeover_within_the_debounce_cancels_the_removal():
+    box = Box(ELEPHANT)
+    await box.events(CardOn("04AA"), plays(ELEPHANT.uri, 1, 9.0), CardOff("04AA"), TAKEOVER)
+    assert box.scheduler.timers[-1].cancelled and not box.controller.removal_pending
+    await box.scheduler.timers[-1].callback()  # a late expiry stops nothing
+    assert ("stop",) not in box.music.calls
+    assert box.positions.saved["04AA"].position == Position(1, 9.0)
+
+
+async def test_adopted_card_detaches_with_the_position_at_adoption():
+    box = Box(ELEPHANT)
+    box.music.now_playing = ELEPHANT.uri
+    box.music.positions[ELEPHANT.uri] = Position(6, 80.0)
+    await box.events(CardOn("04AA"), TAKEOVER)
+    assert box.controller.current is None
+    assert box.positions.saved["04AA"].position == Position(6, 80.0)
+
+
+async def test_takeover_after_the_end_keeps_the_top():
+    box = Box(LION)
+    await box.events(CardOn("04CC"), plays(LION.uri, 9, 170.0), ended(LION.uri), TAKEOVER)
+    assert box.controller.current is None
+    assert box.positions.saved["04CC"] == CardPosition(LION.uri, 0, 0.0, NOW, ended=True)
+
+
+async def test_audiobook_and_radio_detach_without_saving():
+    box = Box(BOOK, RADIO)
+    await box.events(CardOn("04BB"), plays(BOOK.uri, 0, 500.0), TAKEOVER)
+    assert box.controller.current is None
+    await box.events(CardOn("04DD"), plays(RADIO.uri), TAKEOVER)
+    assert box.controller.current is None
+    assert box.positions.writes == 0
+
+
+async def test_queue_updates_without_a_card_change_nothing():
+    box = Box(ELEPHANT)
+    await box.events(TAKEOVER, plays(ELEPHANT.uri))
+    assert box.music.calls == [] and box.positions.writes == 0
 
 
 # Unknown cards and failures

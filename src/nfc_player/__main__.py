@@ -1,4 +1,4 @@
-"""Entry point: reader thread -> event queue -> controller -> Music Assistant."""
+"""Entry point: reader thread + MA queue updates -> event queue -> controller -> MA."""
 
 import asyncio
 import contextlib
@@ -12,7 +12,7 @@ from aiohttp import web
 from .cards import CardStore
 from .config import ConfigError, load_settings
 from .health import create_app
-from .music import MusicAssistant
+from .music import MusicAssistant, QueueChanged
 from .player import Controller
 from .reader import Event, Reader
 from .state import PositionStore
@@ -23,15 +23,22 @@ log = logging.getLogger("nfc_player")
 async def run() -> None:
     settings = load_settings()
     loop = asyncio.get_running_loop()
-    events: asyncio.Queue[Event] = asyncio.Queue()
+    # Card events and MA queue updates share one queue, so the controller sees them in order.
+    events: asyncio.Queue[Event | QueueChanged] = asyncio.Queue()
 
-    music = MusicAssistant(settings.ma_url, settings.ma_token, settings.ma_player_id)
+    music = MusicAssistant(
+        settings.ma_url,
+        settings.ma_token,
+        settings.ma_player_id,
+        on_queue_change=events.put_nowait,
+    )
     controller = Controller(
         CardStore(settings.cards_file),
         music,
         PositionStore(settings.state_file),
         debounce=settings.card_remove_debounce_seconds,
         resume_window=settings.resume_window_minutes * 60,
+        repeat_types=settings.repeat_types,
     )
     reader = Reader(lambda event: loop.call_soon_threadsafe(events.put_nowait, event))
 

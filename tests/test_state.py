@@ -87,3 +87,23 @@ def test_unwritable_store_keeps_the_position_in_memory(tmp_path, caplog):
     store.put("04AA", POSITION)
     assert store.get("04AA") == POSITION
     assert "could not write" in caplog.text
+
+
+def test_ended_flag_round_trips_and_is_only_written_when_set(tmp_path):
+    path = tmp_path / "state.json"
+    store = PositionStore(path)
+    store.put("04AA", POSITION)
+    store.put("04BB", CardPosition("abs://audiobook/7", 0, 0.0, 1.0, ended=True))
+    entries = json.loads(path.read_text())["positions"]
+    assert "ended" not in entries["04AA"] and entries["04BB"]["ended"] is True
+    assert PositionStore(path).get("04BB").ended
+    assert not PositionStore(path).get("04AA").ended
+
+
+def test_version_1_file_without_ended_still_loads(tmp_path):
+    path = tmp_path / "state.json"
+    path.write_text(
+        '{"version": 1, "positions": {"04AA": {"uri": "library://playlist/12", '
+        '"index": 3, "elapsed": 61.5, "played_at": 1800000000.0}}}'
+    )
+    assert PositionStore(path).get("04AA") == POSITION

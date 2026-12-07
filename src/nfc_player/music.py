@@ -1,6 +1,7 @@
 """The Music Assistant connection: one WebSocket, reconnected with backoff.
 
-A `MusicAssistantClient` cannot be reused after it disconnects, so every attempt builds a new one.
+A `MusicAssistantClient` cannot be reused after it disconnects, so every attempt builds a new one,
+and with it a new subscription to the target queue's updates.
 """
 
 import asyncio
@@ -8,11 +9,12 @@ import contextlib
 import logging
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from aiohttp import ClientSession
 from music_assistant_client import MusicAssistantClient
-from music_assistant_models.enums import PlaybackState, QueueOption
+from music_assistant_models.enums import EventType, PlaybackState, QueueOption, RepeatMode
 from music_assistant_models.errors import AuthenticationFailed
 
 from .state import Position
@@ -21,10 +23,30 @@ log = logging.getLogger(__name__)
 
 READY_TIMEOUT = 30.0
 BACKOFF_MAX = 30.0
+# `autoplay` replaced `dont_stop_the_music` in schema 101; `play_media(start_position)` is 102.
+AUTOPLAY_SCHEMA = 101
+START_POSITION_SCHEMA = 102
 
 
 class NotConnectedError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class QueueChanged:
+    """The target queue after an update from MA, taken when the update arrived.
+
+    A snapshot, not a live view: by the time the controller handles it, the queue may have
+    moved on (to content started in the MA app, say), and what it played before is gone.
+    """
+
+    uris: frozenset[str]  # what the queue is filled from, see `_uris`
+    playing: bool
+    ended: bool  # ran to its end with repeat off
+    position: Position | None  # Position(0, 0) once ended, as `MusicAssistant.position`
+
+    def plays(self, uri: str) -> bool:
+        return uri in self.uris
 
 
 ClientFactory = Callable[[str, ClientSession | None, str], Any]
@@ -39,6 +61,7 @@ class MusicAssistant:
         client_factory: ClientFactory = MusicAssistantClient,
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], float] = time.time,
+        on_queue_change: Callable[[QueueChanged], None] | None = None,
     ) -> None:
         self._url = url
         self._token = token
@@ -46,6 +69,7 @@ class MusicAssistant:
         self._client_factory = client_factory
         self._clock = clock
         self._wall_clock = wall_clock
+        self._on_queue_change = on_queue_change
         self._client: Any = None
         self._down_since: float | None = clock()
         self._connected = asyncio.Event()
@@ -62,7 +86,14 @@ class MusicAssistant:
         """Seconds since the connection was lost (or since start); 0 while connected."""
         return 0.0 if self._down_since is None else self._clock() - self._down_since
 
-    async def play(self, uri: str, start: Position | None = None) -> None:
+    async def play(
+        self,
+        uri: str,
+        start: Position | None = None,
+        *,
+        repeat: bool | None = None,
+        from_start: bool = False,
+    ) -> None:
         """Replace the queue with `uri`; with `start`, continue at that item and second.
 
         Resume is `play_media(replace)` + `play_index(index, seek_position)`: two commands that
@@ -70,15 +101,43 @@ class MusicAssistant:
         meant for audiobooks and episodes, and `start_item` wants a track id, not an index, so
         neither lands on index + position alone. `play_media` returns once the queue is filled,
         so the index exists when `play_index` follows; the first item may sound for a moment.
+
+        `repeat` sets the queue's repeat mode (all / off) first, None leaves it. Autoplay is
+        always switched off: a card plays its content and nothing MA picks after it.
+        `from_start` overrides a resume position kept by the provider (a finished
+        Audiobookshelf book would resume at its end): `start_position=0` where the server has
+        it, else a jump to the first item at second 0.
         """
         client = self._require_client()
+        await self._prepare(client, repeat)
+        if from_start and _schema(client) >= START_POSITION_SCHEMA:
+            await client.player_queues.play_media(
+                queue_id=self.player_id, media=uri, option=QueueOption.REPLACE, start_position=0.0
+            )
+            return
         await client.player_queues.play_media(
             queue_id=self.player_id, media=uri, option=QueueOption.REPLACE
         )
-        if start is not None and (start.index, int(start.elapsed)) != (0, 0):
+        if from_start:
+            await client.player_queues.play_index(self.player_id, 0, seek_position=0)
+        elif start is not None and (start.index, int(start.elapsed)) != (0, 0):
             await client.player_queues.play_index(
                 self.player_id, start.index, seek_position=int(start.elapsed)
             )
+
+    async def _prepare(self, client: Any, repeat: bool | None) -> None:
+        """Queue settings before the content goes in; only what differs from the cached queue."""
+        queues = client.player_queues
+        queue = queues.get(self.player_id)
+        if repeat is not None:
+            mode = RepeatMode.ALL if repeat else RepeatMode.OFF
+            if queue is None or queue.repeat_mode != mode:
+                await queues.repeat(self.player_id, mode)
+        if queue is None or queue.autoplay_enabled:
+            if _schema(client) >= AUTOPLAY_SCHEMA:
+                await queues.autoplay(self.player_id, False)
+            else:
+                await queues.dont_stop_the_music(self.player_id, False)
 
     async def stop(self) -> None:
         client = self._require_client()
@@ -97,7 +156,12 @@ class MusicAssistant:
         ran to its end resumes from the start.
         """
         queue = self._require_client().player_queues.get(self.player_id)
-        if queue is None or queue.current_index is None or not _plays(queue, uri):
+        if queue is None or not _plays(queue, uri):
+            return None
+        return self._position(queue)
+
+    def _position(self, queue: Any) -> Position | None:
+        if queue.current_index is None:
             return None
         if queue.ended:
             return Position(0, 0.0)
@@ -110,6 +174,27 @@ class MusicAssistant:
         if item is not None and item.duration:
             elapsed = min(elapsed, item.duration)
         return Position(queue.current_index, max(0.0, elapsed))
+
+    def _queue_changed(self, client: Any) -> None:
+        """Hand the target queue's current state to `on_queue_change`.
+
+        Called for the client's queue events. The client updates its queue cache in a listener
+        it subscribed when it was built, and listeners are called in order, so the cache read
+        here already holds the update.
+        """
+        if self._on_queue_change is None or client is not self._client:
+            return
+        queue = client.player_queues.get(self.player_id)
+        if queue is None:
+            return
+        self._on_queue_change(
+            QueueChanged(
+                uris=frozenset(_uris(queue)),
+                playing=queue.state == PlaybackState.PLAYING,
+                ended=queue.ended,
+                position=self._position(queue),
+            )
+        )
 
     def _require_client(self) -> Any:
         if self._client is None:
@@ -145,6 +230,13 @@ class MusicAssistant:
             self._client, self._down_since = client, None
             self._connected.set()
             log.info("connected to Music Assistant at %s", self._url)
+            # Time updates too: they keep the position seen last before a takeover current.
+            client.subscribe(
+                lambda _event: self._queue_changed(client),
+                (EventType.QUEUE_UPDATED, EventType.QUEUE_TIME_UPDATED),
+                self.player_id,
+            )
+            self._queue_changed(client)  # the queue may have changed while disconnected
             if client.players.get(self.player_id) is None:
                 log.error("MA_PLAYER_ID %s is not a player in Music Assistant", self.player_id)
             await listen
@@ -164,12 +256,22 @@ class MusicAssistant:
         return got_connected
 
 
-def _plays(queue: Any, uri: str) -> bool:
-    """Whether the queue is (still) filled from `uri`: a source, or the item's album/playlist."""
+def _schema(client: Any) -> int:
+    info = client.server_info
+    return 0 if info is None else info.schema_version
+
+
+def _uris(queue: Any) -> set[str]:
+    """What the queue is filled from: its sources, the current item and its album/playlist."""
     uris = {source.uri for source in queue.sources}
     if (item := queue.current_item) is not None:
         if item.media_item is not None:
             uris.add(item.media_item.uri)
         if item.origin is not None and item.origin.container is not None:
             uris.add(item.origin.container.uri)
-    return uri in uris
+    return uris
+
+
+def _plays(queue: Any, uri: str) -> bool:
+    """Whether the queue is (still) filled from `uri`."""
+    return uri in _uris(queue)

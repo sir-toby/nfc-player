@@ -1,4 +1,4 @@
-"""Where each music card stopped: state.json in the data dir, next to cards.yaml.
+"""Where each card stopped: state.json in the data dir, next to cards.yaml.
 
 Format (version 1):
 
@@ -18,8 +18,14 @@ Format (version 1):
   in cards.yaml no longer matches, so its old position is ignored.
 - `index`: queue index (0-based), `elapsed`: seconds into that item.
 - `played_at`: Unix time (UTC seconds) when it was last playing; decides the resume window.
+- `ended` (optional, absent means false): the content ran to its end with repeat off, so the
+  next placement starts at the top. Only written when true, so files without it are still
+  version 1, and older versions of the service read the new files too (they ignore the key).
+  Audiobooks have an entry only for this: Audiobookshelf keeps their position, but would
+  resume a finished book at its very end.
 
-Written only on events (card gone for good, swap), never periodically: the SD card wears.
+Written only on events (card gone for good, swap, content ended, MA app took over), never
+periodically: the SD card wears.
 Written atomically (temp file in the same directory, fsync, `os.replace`), because the box
 is unplugged without warning. A missing or unreadable file means "no positions".
 """
@@ -50,6 +56,7 @@ class CardPosition:
     index: int
     elapsed: float
     played_at: float
+    ended: bool = False
 
     @property
     def position(self) -> Position:
@@ -71,13 +78,21 @@ def parse_state(text: str) -> dict[str, CardPosition]:
             index=int(entry["index"]),
             elapsed=float(entry["elapsed"]),
             played_at=float(entry["played_at"]),
+            ended=bool(entry.get("ended", False)),
         )
         for uid, entry in positions.items()
     }
 
 
+def _entry(position: CardPosition) -> dict[str, object]:
+    entry = asdict(position)
+    if not position.ended:
+        del entry["ended"]
+    return entry
+
+
 def dump_state(positions: dict[str, CardPosition]) -> str:
-    body = {"version": FORMAT_VERSION, "positions": {u: asdict(p) for u, p in positions.items()}}
+    body = {"version": FORMAT_VERSION, "positions": {u: _entry(p) for u, p in positions.items()}}
     return json.dumps(body, indent=2, sort_keys=True) + "\n"
 
 
