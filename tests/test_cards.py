@@ -174,3 +174,45 @@ def test_a_failed_write_leaves_the_old_file(tmp_path, monkeypatch):
     assert path.read_text() == VALID
     assert [p.name for p in tmp_path.iterdir()] == ["cards.yaml"]
     assert store.get("04B0B1B2B3B4B5").name == "Bayern 3"
+
+
+def test_unquoted_uids_are_read_as_written():
+    text = """
+version: 1
+cards:
+  04123456: {type: track, uri: library://track/1, name: Octal}
+  12345678: {type: track, uri: library://track/2, name: Int}
+  1E5: {type: track, uri: library://track/3, name: Float}
+  04:a1:b2: {type: track, uri: library://track/4, name: Sexagesimal}
+  "0099": {type: track, uri: library://track/5, name: Quoted, label: 42}
+"""
+    cards = parse_cards(text)
+    assert list(cards) == ["04123456", "12345678", "1E5", "04A1B2", "0099"]
+    assert cards["0099"].label == "42"
+    assert parse_cards(dump_cards(cards)) == cards
+
+
+def test_missing_file_is_logged_once_per_disappearance(tmp_path, caplog):
+    path = tmp_path / "cards.yaml"
+    store = CardStore(path)
+    for _ in range(3):
+        assert store.get("04AA") is None
+        assert store.all() == []
+    assert caplog.text.count("not found") == 1
+
+    path.write_text(VALID)
+    assert store.all()
+    path.unlink()
+    store.all()
+    store.all()
+    assert caplog.text.count("not found") == 2
+
+
+def test_invalid_file_is_logged_once_per_version(tmp_path, caplog):
+    path = tmp_path / "cards.yaml"
+    path.write_text("cards: [broken")
+    store = CardStore(path)
+    for _ in range(3):
+        store.get("04AA")
+        store.all()
+    assert caplog.text.count("is invalid") == 1

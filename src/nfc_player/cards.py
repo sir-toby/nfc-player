@@ -47,12 +47,30 @@ def normalize_uid(uid: str) -> str:
     return "".join(ch for ch in str(uid) if ch.isalnum()).upper()
 
 
+_NUMERIC_TAGS = frozenset(
+    {"tag:yaml.org,2002:int", "tag:yaml.org,2002:float", "tag:yaml.org,2002:timestamp"}
+)
+
+
+class _TextLoader(yaml.SafeLoader):
+    """SafeLoader without implicit numbers and dates: plain scalars stay the text written.
+
+    A UID like `04123456` would otherwise be read as an octal int, `12345678` as an int and
+    `1E5` as a float, and `str()` of those is no longer the UID on the card.
+    """
+
+    yaml_implicit_resolvers = {
+        first: [(tag, regexp) for tag, regexp in resolvers if tag not in _NUMERIC_TAGS]
+        for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+    }
+
+
 def parse_cards(text: str) -> dict[str, Card]:
-    data = yaml.safe_load(text) or {}
+    data = yaml.load(text, Loader=_TextLoader) or {}  # a SafeLoader subclass: safe
     if not isinstance(data, dict):
         raise CardsError("top level must be a mapping")
-    version = data.get("version", FORMAT_VERSION)
-    if version != FORMAT_VERSION:
+    version = data.get("version", str(FORMAT_VERSION))
+    if str(version).strip() != str(FORMAT_VERSION):
         raise CardsError(f"unsupported cards.yaml version {version!r}")
     entries = data.get("cards") or {}
     if not isinstance(entries, dict):
@@ -107,6 +125,7 @@ class CardStore:
     def __init__(self, path: Path) -> None:
         self._path = path
         self._stamp: tuple[int, int] | None = None
+        self._missing = False  # logged once per disappearance, not on every poll
         self._cards: dict[str, Card] = {}
 
     def get(self, uid: str) -> Card | None:
@@ -156,16 +175,18 @@ class CardStore:
 
     def _write(self, cards: dict[str, Card]) -> None:
         write_atomically(self._path, dump_cards(cards))
-        self._stamp, self._cards = _stamp(self._path.stat()), cards
+        self._stamp, self._cards, self._missing = _stamp(self._path.stat()), cards, False
         log.info("wrote %d card(s) to %s", len(cards), self._path)
 
     def _reload_if_changed(self) -> None:
         try:
             stamp = _stamp(self._path.stat())
         except FileNotFoundError:
-            log.warning("%s not found, no cards are linked", self._path)
-            self._stamp, self._cards = None, {}
+            if not self._missing:
+                log.warning("%s not found, no cards are linked", self._path)
+            self._stamp, self._cards, self._missing = None, {}, True
             return
+        self._missing = False
         if stamp == self._stamp:
             return
         try:
