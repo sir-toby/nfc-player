@@ -200,6 +200,11 @@ class Controller:
         """Remember where `tag` is, read before the queue is stopped or replaced."""
         if tag.type not in MUSIC_TYPES:
             return
+        if self._ended:
+            # MA still reports the finished queue (e.g. the album's last track): keep the
+            # "ended" mark, so the tag starts from the top next time.
+            log.info("%s ended, keeping it marked as ended", tag.name)
+            return
         try:
             position = self._music.position(tag.uri)
         except Exception as err:  # noqa: BLE001 - a lost position must not block the stop/swap

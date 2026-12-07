@@ -381,6 +381,22 @@ async def test_ended_music_starts_at_the_top_next_time(tag):
     assert box.music.calls[-1] == ("play", tag.uri, None)
 
 
+@pytest.mark.parametrize("tag", [LION, SONG])
+async def test_lifting_after_the_end_keeps_the_ended_mark(tag):
+    # Seen on the Pi: after the end MA still reports the finished queue with a position, and
+    # lifting the tag saved that over the "ended" mark (an album would resume on its last track).
+    box = Box(tag)
+    await box.events(TagOn(tag.uid), plays(tag.uri, 9, 170.0), ended(tag.uri))
+    box.music.positions[tag.uri] = Position(9, 0.0)
+    await box.events(TagOff(tag.uid))
+    await box.scheduler.fire()
+    assert box.positions.saved[tag.uid].ended
+
+    box.clock.now += 60
+    await box.events(TagOn(tag.uid))
+    assert box.music.calls[-1] == ("play", tag.uri, None)
+
+
 async def test_finished_audiobook_starts_from_the_beginning_once():
     box = Box(BOOK)
     await box.events(TagOn("04BB"), plays(BOOK.uri, 0, 3000.0), ended(BOOK.uri))
