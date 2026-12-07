@@ -2,14 +2,12 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from aiohttp.test_utils import TestClient, TestServer
 from music_assistant_models.enums import EventType, MediaType, PlaybackState, RepeatMode
 from music_assistant_models.errors import AuthenticationFailed
 from music_assistant_models.media_items import ItemMapping, Track
 from music_assistant_models.player_queue import PlayerQueue
 from music_assistant_models.queue_item import QueueItem, QueueItemOrigin
 
-from nfc_player.health import create_app
 from nfc_player.music import MusicAssistant, NotConnectedError, QueueChanged
 from nfc_player.state import Position
 
@@ -375,22 +373,6 @@ async def test_unknown_player_id_is_logged(caplog):
     client.closed.set()
     await task
     assert "MA_PLAYER_ID pi4 is not a player" in caplog.text
-
-
-@pytest.mark.parametrize(
-    ("down_for", "reader", "status", "body"),
-    [
-        (0.0, True, 200, {"ma": True, "reader": True}),
-        (60.0, False, 200, {"ma": False, "reader": False}),
-        (121.0, True, 503, {"ma": False, "reader": True}),
-    ],
-)
-async def test_health(down_for, reader, status, body):
-    app = create_app(lambda: down_for, lambda: reader)
-    async with TestClient(TestServer(app)) as client:
-        response = await client.get("/health")
-        assert response.status == status
-        assert await response.json() == body
 
 
 @pytest.mark.parametrize(

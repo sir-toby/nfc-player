@@ -10,7 +10,7 @@ import aiohttp
 from aiohttp import web
 
 from .config import ConfigError, load_settings
-from .health import create_app
+from .health import TokenExpiry, create_app
 from .linkpage import OnReader, add_link_page
 from .music import MusicAssistant, QueueChanged
 from .player import Controller
@@ -19,6 +19,12 @@ from .state import PositionStore
 from .tags import TagStore
 
 log = logging.getLogger("nfc_player")
+
+
+async def warn_token_daily(token: TokenExpiry) -> None:
+    while True:
+        token.warn_if_expiring()
+        await asyncio.sleep(86400)
 
 
 async def run() -> None:
@@ -52,7 +58,8 @@ async def run() -> None:
     reader = Reader(lambda event: loop.call_soon_threadsafe(received, event))
 
     # No access log: the Docker healthcheck alone would write a line every 30 s to the SD card.
-    app = create_app(music.down_for, lambda: reader.present)
+    token = TokenExpiry(settings.ma_token)
+    app = create_app(music.down_for, lambda: reader.present, token.days_left)
     add_link_page(app, tags, music, on_reader, lambda: reader.present)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
@@ -64,6 +71,7 @@ async def run() -> None:
 
     async with aiohttp.ClientSession() as session:
         ma_task = asyncio.create_task(music.run(session))
+        warn_task = asyncio.create_task(warn_token_daily(token))
         reader.start()
         log.info("nfc-player running, target player %s", settings.ma_player_id)
 
@@ -83,9 +91,10 @@ async def run() -> None:
         with contextlib.suppress(asyncio.CancelledError):
             await consumer
         await controller.shutdown()  # needs MA, so before the connection goes
-        ma_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await ma_task
+        for task in (ma_task, warn_task):
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
     await runner.cleanup()
 
 

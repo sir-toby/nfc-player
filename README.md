@@ -117,7 +117,18 @@ Written by the service only, next to `tags.yaml`; no need to edit it. Format and
 
 ## Health
 
-`GET /health` → `{"ma": bool, "reader": bool}`. 200 while the loop answers and MA is connected or has been down for less than 2 minutes, else 503. A missing reader does not fail the status code.
+`GET /health`:
+
+```json
+{"ma": true, "reader": true, "buttons": null, "token_days_left": 287}
+```
+
+- `ma`: connected to Music Assistant right now.
+- `reader`: the NFC reader is plugged in and seen by pcscd.
+- `buttons`: always `null` until the box has buttons (#7).
+- `token_days_left`: whole days until `MA_TOKEN` expires, rounded down; negative once it has expired, `null` if the token carries no expiry date. MA's long-lived tokens are JWTs whose `exp` claim is the expiry (365 days after creation, never renewed), so it is read from the token itself; no extra setting. Below 30 days the service also logs a warning once a day.
+
+The status code is 200 while the loop answers and MA is connected or has been down for less than 2 minutes, else 503. Only that drives the Docker healthcheck: a missing reader or an expiring token shows in the JSON, for an external monitor to alert on, but does not mark the container unhealthy.
 
 ## Image
 
@@ -135,7 +146,7 @@ Written by the service only, next to `tags.yaml`; no need to edit it. Format and
    ```
    Check: `lsmod | grep pn533` prints nothing. Do not run `pcscd` on the host as well.
 2. **Data directory** owned by uid 1000 (the link page creates `tags.yaml` in it): `sudo mkdir -p data && sudo chown 1000:1000 data`.
-3. **Music Assistant token:** a dedicated MA user, long-lived token from *Settings → Profile*. It expires after 365 days.
+3. **Music Assistant token:** a dedicated MA user, long-lived token from *Settings → Profile*. It expires after 365 days; `/health` counts down (`token_days_left`).
 4. `cp .env.example .env` and fill it in, then:
 
 ```yaml

@@ -74,7 +74,7 @@ def setup(tmp_path):
     store = TagStore(path)
     music = FakeMusic(ma_queue(), [from_playlist()] * 12)
     on_reader = OnReader()
-    app = create_app(lambda: 0.0, lambda: True)
+    app = create_app(lambda: 0.0, lambda: True, lambda: None)
     add_link_page(app, store, music, on_reader, lambda: True)
     return app, store, music, on_reader, path
 
