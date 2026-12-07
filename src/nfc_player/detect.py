@@ -10,8 +10,9 @@ only container items (album, playlist, ...), never a single track or audiobook:
 - anything else (several sources, several loose items): refused, save it as a playlist first;
   while a track plays, the reason says how to play just that track
 
-Not yet checked against a running MA; `raw()` is what that check reads, and `detect` is a pure
-function on a snapshot, so the rule can change without touching the MA or HTTP code.
+Verified 8/8 against a running MA (2.10.15) on 2026-12-07; `raw()` is what that check reads,
+and `detect` is a pure function on a snapshot, so the rule can change without touching the MA
+or HTTP code.
 """
 
 import logging

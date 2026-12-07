@@ -296,7 +296,8 @@ border-color:var(--line);color:var(--muted);cursor:default}
 input{font:inherit;width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;
 background:var(--bg);color:var(--fg)}
 .boxrow{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
-.boxrow .who{flex:1 1 120px;min-width:0;overflow-wrap:anywhere}
+.boxrow .who{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
+#boxRename{margin-left:56px}
 .big{font-size:17px;font-weight:700;line-height:1.25}
 .fig{flex:0 0 44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:20px;
 font-weight:700;background:color-mix(in srgb,var(--accent) 15%,transparent);color:var(--accent)}
