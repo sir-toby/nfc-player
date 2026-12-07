@@ -1,0 +1,213 @@
+"""What "Link card" would link: the target queue's state -> one card's content, or a refusal.
+
+The rule (README.md#link-page), read from MA server 2.10.5, where `PlayerQueue.sources` carries
+only container items (album, playlist, ...), never a single track or audiobook:
+
+- dynamic queue (dynamic playlist, provider station): refused, there is no fixed content
+- empty queue: refused
+- exactly one playlist/album source: that, with a warning if items were added on top
+- no source and one item: that track, audiobook or radio station
+- anything else (several sources, several loose items): refused, save it as a playlist first
+
+Not yet checked against a running MA; `raw()` is what that check reads, and `detect` is a pure
+function on a snapshot, so the rule can change without touching the MA or HTTP code.
+"""
+
+import logging
+from dataclasses import asdict, dataclass
+from typing import Any, Protocol
+
+log = logging.getLogger(__name__)
+
+CONTAINER_TYPES = frozenset({"playlist", "album"})
+SINGLE_TYPES = frozenset({"track", "audiobook", "radio"})
+# Items fetched to tell a container's own items from ones added on top. The client caches
+# only the item count, so this is one extra request per poll while a container plays.
+ORIGIN_SAMPLE = 500
+
+
+@dataclass(frozen=True)
+class Ref:
+    """A media item or mapping as far as the rule needs it."""
+
+    media_type: str
+    uri: str | None
+    name: str
+
+
+@dataclass(frozen=True)
+class QueueSnapshot:
+    sources: tuple[Ref, ...]
+    items: int
+    current: Ref | None
+    is_dynamic: bool
+    # Container uri each fetched item came from (None: no origin reported); None: not fetched.
+    origins: tuple[str | None, ...] | None = None
+    # Only shown in the raw view, to help check the rule.
+    state: str = ""
+    current_index: int | None = None
+    current_origin: Ref | None = None
+    autoplay_enabled: bool = False
+    smart_shuffle_active: bool = False
+
+    def raw(self) -> dict[str, Any]:
+        raw = asdict(self)
+        origins = raw.pop("origins")
+        if origins is not None:
+            counts: dict[str, int] = {}
+            for uri in origins:
+                key = uri or "(none)"
+                counts[key] = counts.get(key, 0) + 1
+            raw["items_fetched"] = len(origins)
+            raw["item_origins"] = counts
+        return raw
+
+
+@dataclass(frozen=True)
+class Linkable:
+    type: str
+    uri: str
+    name: str
+    warning: str | None = None
+
+
+@dataclass(frozen=True)
+class Refused:
+    reason: str
+
+
+Detection = Linkable | Refused
+
+NOT_CONNECTED = "Not connected to Music Assistant right now. Try again in a moment."
+EMPTY = (
+    "Nothing is queued on the box's player. Start a playlist, album, track, audiobook or radio "
+    "station on it in the Music Assistant app."
+)
+DYNAMIC = (
+    "This is an endless mix (dynamic playlist or station): it has no fixed content to put on a "
+    "card. Play a playlist, album, track, audiobook or radio station instead."
+)
+SEVERAL = (
+    "This queue was put together from several sources or loose items ({items} items). Save it "
+    "as a playlist in Music Assistant first, then play that playlist."
+)
+UNSUPPORTED = (
+    "A {media_type} can't be linked. Play a playlist, album, track, audiobook or radio station."
+)
+NO_CURRENT = "Music Assistant has not reported what is queued yet. Try again in a moment."
+
+
+def detect(queue: QueueSnapshot | None) -> Detection:
+    if queue is None:
+        return Refused(EMPTY)
+    if queue.is_dynamic:
+        return Refused(DYNAMIC)
+    if queue.items == 0:
+        return Refused(EMPTY)
+    if len(queue.sources) > 1:
+        return Refused(SEVERAL.format(items=queue.items))
+    if queue.sources:
+        source = queue.sources[0]
+        if source.media_type in CONTAINER_TYPES and source.uri:
+            return Linkable(
+                source.media_type, source.uri, source.name, _added_on_top(queue, source)
+            )
+        if source.media_type not in SINGLE_TYPES:
+            return Refused(UNSUPPORTED.format(media_type=source.media_type))
+        if queue.items > 1:
+            return Refused(SEVERAL.format(items=queue.items))
+        return _single(source)
+    if queue.items > 1:
+        return Refused(SEVERAL.format(items=queue.items))
+    if queue.current is None:
+        return Refused(NO_CURRENT)
+    return _single(queue.current)
+
+
+def _single(item: Ref) -> Detection:
+    if item.media_type not in SINGLE_TYPES:
+        return Refused(UNSUPPORTED.format(media_type=item.media_type))
+    if not item.uri:
+        return Refused(NO_CURRENT)
+    return Linkable(item.media_type, item.uri, item.name)
+
+
+def _added_on_top(queue: QueueSnapshot, source: Ref) -> str | None:
+    """Warn when items in the queue did not come from the source.
+
+    Judged from the items' origins. If no item reports an origin (older servers), it can't be
+    told, so no warning; the raw view shows that.
+    """
+    if not queue.origins or all(uri is None for uri in queue.origins):
+        return None
+    added = sum(1 for uri in queue.origins if uri != source.uri)
+    if not added:
+        return None
+    return (
+        f"{added} item(s) were added on top of this {source.media_type}. "
+        f"Only the {source.media_type} is linked."
+    )
+
+
+# Reading the snapshot from the MA client's models (PlayerQueue, QueueItem, ItemMapping)
+
+
+class QueueSource(Protocol):
+    def cached_queue(self) -> Any: ...
+    async def fetch_queue_items(self, limit: int) -> list[Any]: ...
+
+
+async def read_queue(music: QueueSource) -> QueueSnapshot | None:
+    """The target queue now; None if MA has no queue for the player.
+
+    Raises NotConnectedError while MA is down.
+    """
+    queue = music.cached_queue()
+    if queue is None:
+        return None
+    origins = None
+    if not queue.is_dynamic and len(queue.sources) == 1 and queue.items > 1:
+        try:
+            items = await music.fetch_queue_items(ORIGIN_SAMPLE)
+        except Exception as err:  # noqa: BLE001 - without origins there is just no warning
+            log.debug("could not fetch the queue items: %s", err)  # polled every second
+        else:
+            origins = tuple(_origin_uri(item) for item in items)
+    return snapshot(queue, origins)
+
+
+def snapshot(queue: Any, origins: tuple[str | None, ...] | None = None) -> QueueSnapshot:
+    item = queue.current_item
+    current = current_origin = None
+    if item is not None:
+        media = item.media_item
+        current = Ref(
+            str(item.media_type),
+            media.uri if media is not None else None,
+            media.name if media is not None else item.name,
+        )
+        if item.origin is not None and item.origin.container is not None:
+            current_origin = _ref(item.origin.container)
+    return QueueSnapshot(
+        sources=tuple(_ref(source) for source in queue.sources),
+        items=queue.items,
+        current=current,
+        is_dynamic=queue.is_dynamic,
+        origins=origins,
+        state=str(queue.state),
+        current_index=queue.current_index,
+        current_origin=current_origin,
+        autoplay_enabled=queue.autoplay_enabled,
+        smart_shuffle_active=queue.smart_shuffle_active,
+    )
+
+
+def _ref(mapping: Any) -> Ref:
+    return Ref(str(mapping.media_type), mapping.uri, mapping.name)
+
+
+def _origin_uri(item: Any) -> str | None:
+    origin = item.origin
+    if origin is None or origin.container is None:
+        return None
+    return origin.container.uri

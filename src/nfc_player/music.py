@@ -111,6 +111,17 @@ class MusicAssistant:
             elapsed = min(elapsed, item.duration)
         return Position(queue.current_index, max(0.0, elapsed))
 
+    # Read-only views for the link page (detect.py)
+
+    def cached_queue(self) -> Any:
+        """The target `PlayerQueue` from the client's cache (items only as a count), or None."""
+        return self._require_client().player_queues.get(self.player_id)
+
+    async def fetch_queue_items(self, limit: int) -> list[Any]:
+        """The target queue's first `limit` `QueueItem`s, fetched from MA (not cached)."""
+        client = self._require_client()
+        return await client.player_queues.get_queue_items(self.player_id, limit=limit)
+
     def _require_client(self) -> Any:
         if self._client is None:
             raise NotConnectedError("not connected to Music Assistant")
