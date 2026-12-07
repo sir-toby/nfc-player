@@ -4,7 +4,7 @@ import pytest
 
 from nfc_player.config import ConfigError, load_settings
 
-REQUIRED = {"MA_TOKEN": "t", "MA_PLAYER_ID": "pi4"}
+REQUIRED = {"MA_URL": "ws://ma:8095/ws", "MA_TOKEN": "t", "MA_PLAYER_ID": "pi4"}
 
 
 def test_defaults():
@@ -30,3 +30,9 @@ def test_resume_and_debounce_from_env():
 def test_bad_numbers_are_config_errors(value):
     with pytest.raises(ConfigError, match="CARD_REMOVE_DEBOUNCE_SECONDS"):
         load_settings(REQUIRED | {"CARD_REMOVE_DEBOUNCE_SECONDS": value})
+
+
+def test_ma_url_is_required():
+    env = {k: v for k, v in REQUIRED.items() if k != "MA_URL"}
+    with pytest.raises(ConfigError, match="MA_URL"):
+        load_settings(env)

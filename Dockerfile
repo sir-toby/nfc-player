@@ -1,5 +1,5 @@
 # nfc-player: pcscd (root) + the service (uid 1000) in one container.
-# How it runs on the Pi: https://github.com/sir-toby/self-host/blob/main/deploy/stacks/nfc-player/README.md
+# How to run it: README.md#running-it
 FROM debian:trixie-slim
 
 # python3-pyscard from Debian: PyPI has no Linux wheels and building needs swig + headers.

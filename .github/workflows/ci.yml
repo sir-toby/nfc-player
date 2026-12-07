@@ -22,8 +22,8 @@ jobs:
       - run: ruff format --check .
       - run: pytest
 
-  # Builds on every event. A push to main publishes :latest + :<sha> (Komodo's image poll deploys
-  # :latest until 1.0.0); a tag vX.Y.Z publishes :X.Y.Z. Pull requests only build.
+  # Builds on every event. A push to main publishes :latest + :<sha>; a tag vX.Y.Z publishes
+  # :X.Y.Z. Pull requests only build.
   image:
     needs: test
     runs-on: ubuntu-24.04-arm
