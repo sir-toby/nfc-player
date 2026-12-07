@@ -114,3 +114,19 @@ def test_switch_buzzer_off_skips_the_write_when_already_off():
 def test_switch_buzzer_off_rejects_unexpected_answer():
     with pytest.raises(ReaderError):
         switch_buzzer_off(lambda command: [0x63, 0x00])
+
+
+def test_cards_in_the_sam_slot_are_ignored():
+    events = []
+    tracker = CardTracker(lambda card: card.uid, events.append)
+    sam = FakeCard("ACS ACR1552 1S CL Reader [ACR1552 1S CL Reader SAM] 01 00", "3B8F")
+    tracker.update([sam], [])
+    tracker.update([], [sam])
+    assert events == []
+
+
+def test_escape_uses_libccids_control_code():
+    from nfc_player.reader import ESCAPE_CONTROL_CODE
+
+    # SCARD_CTL_CODE(1) on pcsc-lite; 3500 is the Windows convention and fails with 606.
+    assert ESCAPE_CONTROL_CODE == 1

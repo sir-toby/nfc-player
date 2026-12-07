@@ -25,7 +25,9 @@ GET_UID = [0xFF, 0xCA, 0x00, 0x00, 0x00]
 READ_PICC_BEHAVIOUR = [0xE0, 0x00, 0x00, 0x21, 0x00]
 WRITE_PICC_BEHAVIOUR = [0xE0, 0x00, 0x00, 0x21, 0x01]
 BUZZER_BITS = 0x38
-ESCAPE_CONTROL_CODE = 3500  # IOCTL_CCID_ESCAPE = SCARD_CTL_CODE(3500)
+# libccid's IOCTL_SMARTCARD_VENDOR_IFD_EXCHANGE = SCARD_CTL_CODE(1). Windows drivers use 3500,
+# which libccid answers with IFD_ERROR_NOT_SUPPORTED ("Card not transacted: 606").
+ESCAPE_CONTROL_CODE = 1
 
 
 class ReaderError(Exception):
@@ -53,6 +55,11 @@ Emit = Callable[[Event], None]
 
 class _CardLike(Protocol):
     reader: str
+
+
+def is_contactless(reader_name: str) -> bool:
+    """Figures lie in the NFC field; the reader's SAM (contact chip) slot never holds one."""
+    return "SAM" not in reader_name
 
 
 def uid_from_response(data: list[int], sw1: int, sw2: int) -> str:
@@ -93,6 +100,8 @@ class CardTracker:
             if uid is not None:
                 self._emit(CardOff(uid))
         for card in added:
+            if not is_contactless(card.reader):
+                continue
             try:
                 uid = self._read_uid(card)
             except Exception as err:  # noqa: BLE001 - a bad read must not kill the monitor
