@@ -10,6 +10,7 @@ from nfc_player.detect import (
     NO_CURRENT,
     NOT_CONNECTED,
     SEVERAL,
+    SINGLE_TRACK,
     UNSUPPORTED,
     Linkable,
     QueueSnapshot,
@@ -66,8 +67,9 @@ def test_detection_table(queue, expected):
     "queue",
     [
         snap([PLAYLIST, ALBUM], items=30),  # several sources
-        snap([], items=3, current=TRACK),  # several loose items
-        snap([BOOK], items=2),  # a single-item source plus more
+        snap([], items=3, current=BOOK),  # several loose items
+        snap([BOOK], items=2, current=BOOK),  # a single-item source plus more
+        snap([], items=2),  # nothing reported as current
     ],
 )
 def test_hand_built_queues_are_refused_with_the_playlist_hint(queue):
@@ -75,6 +77,27 @@ def test_hand_built_queues_are_refused_with_the_playlist_hint(queue):
     assert isinstance(result, Refused)
     assert "Speichere sie in Music Assistant als Playlist" in result.reason
     assert f"({queue.items} Einträge)" in result.reason
+
+
+@pytest.mark.parametrize(
+    "queue",
+    [
+        snap([], items=17, current=TRACK),  # one track appended to an old queue
+        snap([PLAYLIST, ALBUM], items=30, current=TRACK),
+        snap([TRACK], items=2, current=TRACK),
+    ],
+)
+def test_mixed_queue_while_a_track_plays_says_how_to_play_just_that_track(queue):
+    assert detect(queue) == Refused(SINGLE_TRACK)
+    assert "Jetzt spielen (Warteschlange ersetzen)" in SINGLE_TRACK
+
+
+def test_the_track_hint_changes_only_the_text_not_the_rule():
+    # Linkable stays linkable while a track plays: a playlist, or one track alone.
+    assert detect(snap([PLAYLIST], items=12, current=TRACK)) == Linkable(
+        "playlist", PLAYLIST.uri, "Kinderlieder"
+    )
+    assert detect(snap(current=TRACK)) == Linkable("track", TRACK.uri, "Aramsamsam")
 
 
 def test_items_added_on_top_of_a_playlist_warn_but_link_the_playlist():
@@ -202,9 +225,11 @@ async def test_no_queue_for_the_player():
     assert await read_queue(FakeQueueSource(None)) is None
 
 
-@pytest.mark.parametrize("text", [NOT_CONNECTED, EMPTY, DYNAMIC, SEVERAL, UNSUPPORTED, NO_CURRENT])
+@pytest.mark.parametrize(
+    "text", [NOT_CONNECTED, EMPTY, DYNAMIC, SEVERAL, SINGLE_TRACK, UNSUPPORTED, NO_CURRENT]
+)
 def test_reasons_are_german(text):
     # Shown as they are on the (German) link page, which says "Figur", never "tag" or "card".
     english = (" the ", "Try ", "Play ", "queue", "tag", "card")
     assert not any(word in text for word in english)
-    assert any(word in text for word in ("Spiele", "Starte", "Speichere", "Versuche"))
+    assert any(word in text for word in ("Spiele", "Starte", "Speichere", "Versuche", "Tippe"))

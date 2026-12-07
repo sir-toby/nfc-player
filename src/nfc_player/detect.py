@@ -7,7 +7,8 @@ only container items (album, playlist, ...), never a single track or audiobook:
 - empty queue: refused
 - exactly one playlist/album source: that, with a warning if items were added on top
 - no source and one item: that track, audiobook or radio station
-- anything else (several sources, several loose items): refused, save it as a playlist first
+- anything else (several sources, several loose items): refused, save it as a playlist first;
+  while a track plays, the reason says how to play just that track
 
 Not yet checked against a running MA; `raw()` is what that check reads, and `detect` is a pure
 function on a snapshot, so the rule can change without touching the MA or HTTP code.
@@ -91,6 +92,12 @@ SEVERAL = (
     "({items} Einträge). Speichere sie in Music Assistant als Playlist und spiele dann diese "
     "Playlist."
 )
+# SEVERAL while a track plays: most often one track started with "play" (MA appends it to the
+# old queue) instead of "play now, replace the queue".
+SINGLE_TRACK = (
+    "Nur dieser Titel? Tippe in Music Assistant beim Titel auf ⋮ → „Jetzt spielen (Warteschlange "
+    "ersetzen)“. Eine ganze Sammlung speicherst du vorher als Playlist."
+)
 UNSUPPORTED = "„{media_type}“ lässt sich nicht verknüpfen. Spiele " + _PLAY_INSTEAD + "."
 NO_CURRENT = "Music Assistant hat noch nicht gemeldet, was läuft. Versuche es gleich noch einmal."
 # Container type -> (dative "this ...", nominative "the ...") for the added-on-top warning.
@@ -108,7 +115,7 @@ def detect(queue: QueueSnapshot | None) -> Detection:
     if queue.items == 0:
         return Refused(EMPTY)
     if len(queue.sources) > 1:
-        return Refused(SEVERAL.format(items=queue.items))
+        return _several(queue)
     if queue.sources:
         source = queue.sources[0]
         if source.media_type in CONTAINER_TYPES and source.uri:
@@ -118,13 +125,19 @@ def detect(queue: QueueSnapshot | None) -> Detection:
         if source.media_type not in SINGLE_TYPES:
             return Refused(UNSUPPORTED.format(media_type=source.media_type))
         if queue.items > 1:
-            return Refused(SEVERAL.format(items=queue.items))
+            return _several(queue)
         return _single(source)
     if queue.items > 1:
-        return Refused(SEVERAL.format(items=queue.items))
+        return _several(queue)
     if queue.current is None:
         return Refused(NO_CURRENT)
     return _single(queue.current)
+
+
+def _several(queue: QueueSnapshot) -> Refused:
+    if queue.current is not None and queue.current.media_type == "track":
+        return Refused(SINGLE_TRACK)
+    return Refused(SEVERAL.format(items=queue.items))
 
 
 def _single(item: Ref) -> Detection:

@@ -71,11 +71,11 @@ Resume is `play_media(replace)` followed by `play_index(index, seek_position)`, 
 
 `http://<box>:8080/` on the LAN, made for a phone. No login, no playback control, no search: the Music Assistant app is the picker.
 
-1. Put the tag on the box. An unknown tag starts nothing.
-2. In the MA app, start what the tag should play on the box's player (`MA_PLAYER_ID`). The page shows live what would be linked.
-3. Press **Figur verknüpfen** (link tag), optionally with a label (e.g. the figure). A tag that is already linked shows **Verknüpfung ersetzen** (replace link); replacing keeps its label unless a new one is typed.
+1. Put the tag on the box. *Auf der Box* shows it: no figure, a new (unlinked) one with an optional label field, or a linked one with what it plays and **Umbenennen** (rename).
+2. In the MA app, start what the tag should play on the box's player (`MA_PLAYER_ID`). *Music Assistant spielt* shows live what is playing.
+3. Press **„…“ mit dieser Figur verknüpfen** (link "…" to this figure). Notes above the button say why it can't be linked yet, that a linked tag already plays this, or which link it replaces; replacing keeps the label.
 
-The page also lists the tags, renames them (`label`; empty removes it) and removes them. The page asks again on the server at the moment of linking: the tag must still lie on the box and the queue must still be linkable; type, URI and name always come from MA, never from the browser.
+Below, *Deine Figuren* lists the tags, renames them (`label`) and removes them; tag IDs and the raw queue are under *Technische Details*. The page asks again on the server at the moment of linking: the tag must still lie on the box and the queue must still be linkable; type, URI and name always come from MA, never from the browser.
 
 What is linked depends on the target queue:
 
@@ -83,7 +83,7 @@ What is linked depends on the target queue:
 |---|---|
 | Exactly one playlist or album source | That playlist or album. Warns if items were added on top (judged from the items' origin); only the playlist/album is linked |
 | No source, one item | That track, audiobook or radio station |
-| Several sources, or several loose items | **Refused**: "Save it as a playlist in Music Assistant first, then play that playlist." |
+| Several sources, or several loose items | **Refused**: "Save it as a playlist in Music Assistant first, then play that playlist." While a track plays (usually one track appended to an old queue), the reason instead says how to play only that track ("play now, replace the queue") |
 | Dynamic (`is_dynamic`: dynamic playlist, provider station, endless mix) | **Refused**: no fixed content. "Play a playlist, album, track, audiobook or radio station instead." |
 | Empty, or no queue | **Refused**: start something in the MA app first |
 | Anything else (artist, podcast episode, …) | **Refused**: that type can't be linked |

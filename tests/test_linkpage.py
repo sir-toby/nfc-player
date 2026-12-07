@@ -3,10 +3,11 @@ import json
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from music_assistant_models.enums import MediaType, PlaybackState
-from music_assistant_models.media_items import ItemMapping, Radio
+from music_assistant_models.media_items import ItemMapping, Radio, Track
 from music_assistant_models.player_queue import PlayerQueue
 from music_assistant_models.queue_item import QueueItem, QueueItemOrigin
 
+from nfc_player.detect import SINGLE_TRACK
 from nfc_player.health import create_app
 from nfc_player.linkpage import PAGE, OnReader, add_link_page, scrub
 from nfc_player.music import NotConnectedError
@@ -97,12 +98,48 @@ async def test_page_is_served_with_a_strict_policy(client):
 
 def test_page_is_german_and_uses_html_dialogs():
     assert '<html lang="de">' in PAGE
-    assert "Figuren" in PAGE and "Hörbuch" in PAGE
+    assert "Deine Figuren" in PAGE and "Radiosender" in PAGE
     # Native prompt()/confirm() fail in some in-app browsers.
     assert "prompt(" not in PAGE and "confirm(" not in PAGE
     assert PAGE.count("<dialog") == 2 and "showModal()" in PAGE
     # The strict policy allows no inline handlers.
     assert " onclick=" not in PAGE and " onsubmit=" not in PAGE
+
+
+def test_page_layout_follows_the_link_flow():
+    # Figure on the box, what MA plays, then the actions; the tag list as its own section.
+    order = ["Figur verknüpfen", "Auf der Box", "Music Assistant spielt", 'id="notes"']
+    order += ["Deine Figuren", "Technische Details", "Was Music Assistant meldet"]
+    positions = [PAGE.index(text) for text in order]
+    assert positions == sorted(positions)
+    assert PAGE.count("<section") == 2 and PAGE.count('aria-labelledby="tagsHeading"') == 1
+    # Only the technical details fold away; the tag ID is shown nowhere else.
+    assert PAGE.count("<details") == 1
+    assert 'placeholder="Name der Figur, z. B. „Rentier“"' in PAGE
+    assert PAGE.count('maxlength="60"') == 2
+    assert '<label for="renameInput">Name der Figur</label>' in PAGE
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Keine Figur",
+        "Lege die Figur auf, die du verknüpfen willst.",
+        "Neue Figur",
+        "Noch nicht verknüpft",
+        "Erst eine Figur auflegen",
+        "Noch nicht verknüpfbar",
+        "“ mit dieser Figur verknüpfen",
+        "Ersetzt die bisherige Verknüpfung: ",
+        "✓ Diese Figur spielt das schon.",
+        "✓ Verknüpft: ",
+        " weitere",
+        "liegt auf",
+        "Noch keine Figuren.",
+    ],
+)
+def test_page_has_the_flow_texts(text):
+    assert text in PAGE
 
 
 async def test_state_shows_reader_tag_detection_and_raw_queue(client, setup):
@@ -213,6 +250,23 @@ async def test_link_refused_queue(client, setup, queue):
     assert response.status == 409
     assert (await response.json())["error"]
     assert store.get("04AA") is None and path.read_text() == TAGS
+
+
+async def test_state_for_a_track_added_to_an_old_queue(client, setup):
+    # What the page shows in "Music Assistant spielt": the current item and the queue length.
+    _, _, music, on_reader, _ = setup
+    track = Track(item_id="7", provider="library", name="Jingle Bells", provider_mappings=set())
+    item = QueueItem(queue_id="pi4", queue_item_id="q", name="J", duration=1, media_item=track)
+    music.queue = ma_queue(items=17, sources=[], current_item=item)
+    on_reader.handle(TagOn("04AA"))
+    body = await (await client.get("/api/state")).json()
+    assert body["detection"] == {"linkable": False, "reason": SINGLE_TRACK}
+    assert body["queue"]["current"] == {
+        "media_type": "track",
+        "uri": "library://track/7",
+        "name": "Jingle Bells",
+    }
+    assert body["queue"]["items"] == 17
 
 
 async def test_link_needs_that_tag_on_the_reader(client, setup):
