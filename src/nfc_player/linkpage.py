@@ -105,7 +105,9 @@ def add_link_page(
         uid = _uid(body)
         label = _label(body, required=False)
         if on_reader.uid != uid:
-            raise BadRequest(409, f"Card {uid} is not on the box (any more). Place it again.")
+            raise BadRequest(
+                409, f"Figur {uid} liegt nicht (mehr) auf der Box. Lege sie noch einmal auf."
+            )
         _, detection = await current()
         if isinstance(detection, Refused):
             raise BadRequest(409, detection.reason)
@@ -118,7 +120,7 @@ def add_link_page(
         try:
             card = cards.rename(uid, _label(body, required=True) or "")
         except KeyError:
-            raise BadRequest(404, f"Card {uid} is not linked.") from None
+            raise BadRequest(404, f"Figur {uid} ist nicht verknüpft.") from None
         log.info("renamed card %s to %r", uid, card.label)
         return {"card": _card(card)}
 
@@ -127,7 +129,7 @@ def add_link_page(
         try:
             cards.remove(uid)
         except KeyError:
-            raise BadRequest(404, f"Card {uid} is not linked.") from None
+            raise BadRequest(404, f"Figur {uid} ist nicht verknüpft.") from None
         log.info("removed card %s", uid)
         return {"removed": uid}
 
@@ -141,11 +143,13 @@ def add_link_page(
             except BadRequest as err:
                 return web.json_response({"error": str(err)}, status=err.status)
             except CardsError as err:
-                message = f"cards.yaml is invalid, fix or remove it first: {err}"
+                message = f"cards.yaml ist ungültig. Korrigiere oder lösche die Datei zuerst: {err}"
                 return web.json_response({"error": message}, status=409)
             except OSError as err:
                 log.error("could not write cards.yaml: %s", err)
-                return web.json_response({"error": "Could not write cards.yaml."}, status=500)
+                return web.json_response(
+                    {"error": "cards.yaml konnte nicht geschrieben werden."}, status=500
+                )
             return web.json_response(scrub(result))
 
         return wrapped
@@ -166,22 +170,22 @@ def _check_same_origin(request: web.Request) -> None:
     anyone on the LAN can reach the port anyway, so a token would protect nothing more.
     """
     if request.content_type != "application/json":
-        raise BadRequest(415, "Send JSON (Content-Type: application/json).")
+        raise BadRequest(415, "Bitte JSON senden (Content-Type: application/json).")
     site = request.headers.get("Sec-Fetch-Site")
     if site is not None and site not in ("same-origin", "none"):
-        raise BadRequest(403, "Cross-site request refused.")
+        raise BadRequest(403, "Anfrage von einer fremden Seite abgelehnt.")
     origin = request.headers.get("Origin")
     if origin is not None and urlsplit(origin).netloc != request.host:
-        raise BadRequest(403, "Cross-origin request refused.")
+        raise BadRequest(403, "Anfrage von einer fremden Seite abgelehnt.")
 
 
 async def _json_body(request: web.Request) -> dict[str, Any]:
     try:
         body = await request.json()
     except (ValueError, UnicodeDecodeError):
-        raise BadRequest(400, "Body is not valid JSON.") from None
+        raise BadRequest(400, "Die Anfrage ist kein gültiges JSON.") from None
     if not isinstance(body, dict):
-        raise BadRequest(400, "Body must be a JSON object.")
+        raise BadRequest(400, "Die Anfrage muss ein JSON-Objekt sein.")
     return body
 
 
@@ -189,7 +193,7 @@ def _uid(body: dict[str, Any]) -> str:
     raw = body.get("uid")
     uid = normalize_uid(raw) if isinstance(raw, str) else ""
     if not UID_PATTERN.fullmatch(uid):
-        raise BadRequest(400, "uid must be the card's UID in hex.")
+        raise BadRequest(400, "Die UID der Figur fehlt oder ist ungültig (erwartet: Hex).")
     return uid
 
 
@@ -199,12 +203,12 @@ def _label(body: dict[str, Any], *, required: bool) -> str | None:
     if raw is None and not required:
         return None
     if not isinstance(raw, str):
-        raise BadRequest(400, "label must be a string.")
+        raise BadRequest(400, "Der Name muss Text sein.")
     label = raw.strip()
     if len(label) > LABEL_MAX:
-        raise BadRequest(400, f"label must be at most {LABEL_MAX} characters.")
+        raise BadRequest(400, f"Der Name darf höchstens {LABEL_MAX} Zeichen lang sein.")
     if not label.isprintable():
-        raise BadRequest(400, "label must not contain control characters.")
+        raise BadRequest(400, "Der Name darf keine Steuerzeichen enthalten.")
     return label
 
 
@@ -250,22 +254,24 @@ PAGE_HEADERS = {
 TYPE_NAMES = {
     "playlist": "Playlist",
     "album": "Album",
-    "track": "Track",
-    "audiobook": "Audiobook",
-    "radio": "Radio station",
+    "track": "Titel",
+    "audiobook": "Hörbuch",
+    "radio": "Radiosender",
 }
 
+# User-facing texts are German; code, API and JSON keys stay English ("card" = "Figur").
 PAGE = """<!doctype html>
-<html lang="en">
+<html lang="de">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>nfc-player: link cards</title>
+<title>nfc-player: Figuren verknüpfen</title>
 <style>
-:root{--bg:#f6f5f2;--fg:#1d1d1b;--muted:#6b6a66;--card:#fff;--line:#dedcd6;--accent:#2f6fde;
---ok:#1f8a4c;--warn:#b86e00;--bad:#c0392b}
-@media (prefers-color-scheme:dark){:root{--bg:#161615;--fg:#ecebe7;--muted:#9a9993;
---card:#22211f;--line:#383733;--accent:#6c9cff;--ok:#4cc27e;--warn:#e0a040;--bad:#ff6b5b}}
+:root{--bg:#f6f5f2;--fg:#1d1d1b;--muted:#5f5e5a;--card:#fff;--line:#dedcd6;--accent:#2f6fde;
+--ok:#1f8a4c;--warn:#b86e00;--bad:#c0392b;--off:#e9e7e2;--on-color:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--fg:#ecebe7;--muted:#a3a29c;
+--card:#22211f;--line:#383733;--accent:#6c9cff;--ok:#4cc27e;--warn:#e0a040;--bad:#ff6b5b;
+--off:#2e2d2a;--on-color:#161615}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,sans-serif}
 main{max-width:640px;margin:auto;padding:12px}
@@ -274,10 +280,12 @@ margin-bottom:12px}
 h1{font-size:19px;margin:0 0 4px}h2{font-size:16px;margin:0 0 8px}
 .muted{color:var(--muted);font-size:14px}
 button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);
-border-radius:8px;padding:8px 12px;cursor:pointer}
-button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;
-padding:12px 18px;width:100%}
-button:disabled{opacity:.45;cursor:default}
+border-radius:8px;padding:8px 12px;min-height:44px;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-color);
+font-weight:600;padding:12px 18px;width:100%}
+button.danger{background:var(--bad);border-color:var(--bad);color:var(--on-color);font-weight:600}
+button:disabled,button.primary:disabled,button.danger:disabled{background:var(--off);
+border-color:var(--line);color:var(--muted);cursor:default}
 input{font:inherit;width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;
 background:var(--bg);color:var(--fg);margin-bottom:8px}
 .steps{list-style:none;padding:0;margin:12px 0 0}
@@ -286,9 +294,10 @@ margin-bottom:8px}
 .steps .n{flex:0 0 28px;height:28px;border-radius:50%;border:1px solid var(--line);
 display:grid;place-items:center;font-weight:600}
 .steps .body{flex:1;min-width:0}
-.steps li.done .n{background:var(--ok);border-color:var(--ok);color:#fff}
+.steps li.done .n{background:var(--ok);border-color:var(--ok);color:var(--on-color)}
 .steps li.current{border-color:var(--accent)}
-.steps li.todo{opacity:.55}
+.steps li.todo{color:var(--muted);border-style:dashed}
+.steps li.todo .n{border-style:dashed}
 .verdict{border-radius:8px;padding:8px 10px;margin-top:6px;font-size:14px}
 .verdict:empty{display:none}
 .ok{background:color-mix(in srgb,var(--ok) 14%,transparent)}
@@ -297,49 +306,83 @@ display:grid;place-items:center;font-weight:600}
 .tag{font-size:12px;padding:1px 6px;border-radius:99px;border:1px solid var(--line);
 color:var(--muted);white-space:nowrap}
 .list{list-style:none;margin:0;padding:0}
-.list li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;
-border-top:1px solid var(--line)}
-.list .info{min-width:0;overflow-wrap:anywhere}
-.row{display:flex;gap:6px}
+.list li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;
+padding:10px 0;border-top:1px solid var(--line)}
+.list .info{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
+.row{display:flex;gap:6px;margin-left:auto}
 pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;
 font-size:12px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
-summary{cursor:pointer}
+summary{cursor:pointer;min-height:44px;padding:12px 0}
+dialog{width:min(440px,calc(100% - 32px));border:1px solid var(--line);border-radius:12px;
+padding:16px;background:var(--card);color:var(--fg)}
+dialog::backdrop{background:rgb(0 0 0 / .5)}
+dialog h2{font-size:18px}
+dialog p{margin:0 0 12px}
+dialog label{display:block;font-weight:600;margin-bottom:6px}
+dialog .actions{display:flex;gap:8px;margin-top:12px}
+dialog .actions button{flex:1}
 </style>
 </head>
 <body>
 <main>
 <div class="panel">
-  <h1>Link a card</h1>
-  <div class="muted" id="status">Loading...</div>
+  <h1>Figur verknüpfen</h1>
+  <div class="muted" id="status">Wird geladen …</div>
   <ol class="steps">
-    <li id="s1"><span class="n">1</span><div class="body"><b>Place the card on the box</b>
+    <li id="s1"><span class="n">1</span><div class="body"><b>Lege die Figur auf die Box</b>
       <div class="muted" id="cardText"></div></div></li>
     <li id="s2"><span class="n">2</span><div class="body">
-      <b>Start its content in the Music Assistant app</b>
-      <div class="muted">On the box's player: a playlist, album, single track, audiobook or
-      radio station.</div>
+      <b>Starte den Inhalt in der Music-Assistant-App</b>
+      <div class="muted">Auf dem Player der Box: eine Playlist, ein Album, einen einzelnen
+      Titel, ein Hörbuch oder einen Radiosender.</div>
       <div id="pick"></div><div class="verdict" id="verdict"></div></div></li>
-    <li id="s3"><span class="n">3</span><div class="body"><b>Link</b>
-      <div class="muted" style="margin:4px 0 8px">The card will play what step 2 shows.</div>
-      <input id="label" maxlength="LABEL_MAX" placeholder="Label, e.g. the figure (optional)">
-      <button class="primary" id="link" disabled>Link card</button>
-      <div class="verdict" id="result"></div></div></li>
+    <li id="s3"><span class="n">3</span><div class="body"><b>Verknüpfen</b>
+      <div class="muted" style="margin:4px 0 8px">Die Figur spielt dann, was bei Schritt 2
+      steht.</div>
+      <input id="label" maxlength="LABEL_MAX" aria-label="Name der Figur (optional)"
+        placeholder="Name der Figur (optional)">
+      <button class="primary" id="link" disabled>Figur verknüpfen</button>
+      <div class="verdict" id="result" role="status"></div></div></li>
   </ol>
 </div>
 <div class="panel">
-  <h2>Cards</h2>
-  <div class="muted" id="empty">No cards yet.</div>
+  <h2 id="cardsHeading" tabindex="-1">Figuren</h2>
+  <div class="muted" id="empty">Noch keine Figuren.</div>
   <ul class="list" id="cards"></ul>
 </div>
 <div class="panel">
-  <details><summary class="muted">What Music Assistant reports</summary>
+  <details><summary class="muted">Was Music Assistant meldet</summary>
   <pre id="raw"></pre></details>
 </div>
 </main>
+<dialog id="renameDialog" aria-labelledby="renameTitle">
+  <form id="renameForm" novalidate>
+    <h2 id="renameTitle">Figur umbenennen</h2>
+    <label for="renameInput">Name</label>
+    <input id="renameInput" maxlength="LABEL_MAX" autocomplete="off" enterkeyhint="done">
+    <div class="verdict" id="renameError" role="alert"></div>
+    <div class="actions">
+      <button type="button" class="cancel">Abbrechen</button>
+      <button type="submit" class="primary">Speichern</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="removeDialog" aria-labelledby="removeTitle" aria-describedby="removeText">
+  <h2 id="removeTitle">Figur entfernen</h2>
+  <p id="removeText"></p>
+  <div class="verdict" id="removeError" role="alert"></div>
+  <div class="actions">
+    <button type="button" class="cancel">Abbrechen</button>
+    <button type="button" class="danger" id="removeConfirm">Entfernen</button>
+  </div>
+</dialog>
 <script>
 const TYPES = TYPE_NAMES_JSON;
 const $ = id => document.getElementById(id);
+const NO_ANSWER = 'Die Box antwortet nicht.';
 let state = null, busy = false, cardsKey = '';
+// The card and button a dialog was opened for: {uid, action}.
+let dialogFor = null;
 
 function el(tag, text, cls) {
   const e = document.createElement(tag);
@@ -353,29 +396,33 @@ function show(id, text, cls) {
   e.className = 'verdict ' + (cls || '');
 }
 function title(card) { return card.label || card.name; }
+function typeName(type) { return TYPES[type] || type; }
 
 async function post(path, body) {
-  const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'},
-                               body: JSON.stringify(body)});
+  let r;
+  try {
+    r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'},
+                           body: JSON.stringify(body)});
+  } catch (e) { throw new Error(NO_ANSWER); }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || r.statusText);
+  if (!r.ok) throw new Error(j.error || 'Fehler ' + r.status + '.');
   return j;
 }
 
 function render() {
   const s = state, on = s.on_reader, d = s.detection;
-  $('status').textContent = 'Music Assistant ' + (s.ma_connected ? 'connected' : 'not connected')
-    + ' \\u00b7 ' + (s.reader_present ? 'reader ready' : 'no reader');
+  $('status').textContent = 'Music Assistant ' + (s.ma_connected ? 'verbunden' : 'nicht verbunden')
+    + ' \\u00b7 ' + (s.reader_present ? 'Leser bereit' : 'kein Leser');
   $('cardText').textContent = !on
-    ? 'Put the new card (or a figure) on the box. An unknown card plays nothing.'
+    ? 'Lege die neue Figur auf die Box. Eine unbekannte Figur spielt nichts.'
     : on.card
-    ? 'Card ' + on.uid + ' is on the box, linked to ' + title(on.card)
-      + ' (' + TYPES[on.card.type] + '). Linking again replaces that.'
-    : 'Card ' + on.uid + ' is on the box, not linked yet.';
+    ? 'Figur ' + on.uid + ' liegt auf der Box und ist mit \\u201e' + title(on.card)
+      + '\\u201c (' + typeName(on.card.type) + ') verknüpft. Neu verknüpfen ersetzt das.'
+    : 'Figur ' + on.uid + ' liegt auf der Box und ist noch nicht verknüpft.';
   const pick = $('pick');
   pick.replaceChildren();
   if (d.linkable) {
-    pick.append(el('b', d.name), ' ', el('span', TYPES[d.type] || d.type, 'tag'));
+    pick.append(el('b', d.name), ' ', el('span', typeName(d.type), 'tag'));
     show('verdict', d.warning, d.warning ? 'warn' : '');
   } else {
     show('verdict', d.reason, on ? 'bad' : '');
@@ -384,7 +431,7 @@ function render() {
   $('s2').className = !on ? 'todo' : d.linkable ? 'done' : 'current';
   $('s3').className = on && d.linkable ? 'current' : 'todo';
   const button = $('link');
-  button.textContent = on && on.card ? 'Replace link' : 'Link card';
+  button.textContent = on && on.card ? 'Verknüpfung ersetzen' : 'Figur verknüpfen';
   button.disabled = busy || !on || !d.linkable;
   renderCards(s.cards, on ? on.uid : null);
   $('raw').textContent = JSON.stringify(s.queue, null, 2);
@@ -398,29 +445,84 @@ function renderCards(cards, onUid) {
   $('cards').replaceChildren(...cards.map(card => {
     const li = el('li'), info = el('div', undefined, 'info');
     info.append(el('b', title(card)));
-    if (card.uid === onUid) info.append(' ', el('span', 'on the box', 'tag'));
-    const details = [card.uid, TYPES[card.type] || card.type].concat(card.label ? [card.name] : []);
+    if (card.uid === onUid) info.append(' ', el('span', 'auf der Box', 'tag'));
+    const details = [card.uid, typeName(card.type)].concat(card.label ? [card.name] : []);
     info.append(el('div', details.join(' \\u00b7 '), 'muted'));
-    const rename = el('button', 'Rename'), remove = el('button', 'Remove');
+    const rename = el('button', 'Umbenennen'), remove = el('button', 'Entfernen');
+    rename.dataset.uid = remove.dataset.uid = card.uid;
+    rename.dataset.action = 'rename';
+    remove.dataset.action = 'remove';
+    rename.onclick = () => openRename(card);
+    remove.onclick = () => openRemove(card);
     const row = el('div', undefined, 'row');
-    rename.onclick = () => act('api/rename', card, () => {
-      const label = prompt('Label (empty removes it)', card.label || '');
-      return label === null ? null : {uid: card.uid, label};
-    });
-    remove.onclick = () => act('api/remove', card, () =>
-      confirm('Remove the link of ' + title(card) + '?') ? {uid: card.uid} : null);
     row.append(rename, remove);
     li.append(info, row);
     return li;
   }));
 }
 
-async function act(path, card, ask) {
-  const body = ask();
-  if (!body) return;
-  try { await post(path, body); show('result', ''); }
-  catch (e) { show('result', e.message, 'bad'); }
-  refresh();
+// Dialogs: static elements outside the polled list, so a re-render never touches them.
+const renameDialog = $('renameDialog'), removeDialog = $('removeDialog');
+
+function openRename(card) {
+  dialogFor = {uid: card.uid, action: 'rename'};
+  show('renameError', '');
+  $('renameInput').value = card.label || '';
+  renameDialog.showModal();
+  $('renameInput').focus();
+  $('renameInput').select();
+}
+
+function openRemove(card) {
+  dialogFor = {uid: card.uid, action: 'remove'};
+  show('removeError', '');
+  $('removeText').textContent = '\\u201e' + title(card) + '\\u201c entfernen? Die Figur spielt '
+    + 'danach nichts mehr, bis sie neu verknüpft wird.';
+  removeDialog.showModal();
+  removeDialog.querySelector('.cancel').focus();
+}
+
+async function submitDialog(dialog, errorId, path, body) {
+  const buttons = dialog.querySelectorAll('button');
+  buttons.forEach(b => { b.disabled = true; });
+  try {
+    await post(path, body);
+    dialog.close();
+  } catch (e) {
+    show(errorId, e.message, 'bad');
+  } finally {
+    buttons.forEach(b => { b.disabled = false; });
+  }
+  // Disabling the pressed button dropped focus: put it back into the open dialog.
+  if (dialog.open) (dialog.querySelector('input') || dialog.querySelector('.cancel')).focus();
+}
+
+$('renameForm').addEventListener('submit', ev => {
+  ev.preventDefault();  // never a real form submission (form-action 'none')
+  if (!dialogFor) return;
+  const label = $('renameInput').value.trim();
+  if (!label) {
+    show('renameError', 'Bitte gib einen Namen ein.', 'bad');
+    $('renameInput').focus();
+    return;
+  }
+  submitDialog(renameDialog, 'renameError', 'api/rename', {uid: dialogFor.uid, label});
+});
+$('removeConfirm').onclick = () => {
+  if (dialogFor) submitDialog(removeDialog, 'removeError', 'api/remove', {uid: dialogFor.uid});
+};
+for (const dialog of [renameDialog, removeDialog]) {
+  dialog.querySelector('.cancel').onclick = () => dialog.close();
+  // Esc closes the dialog natively (cancel event); both ways end here.
+  dialog.addEventListener('close', async () => {
+    const from = dialogFor;
+    dialogFor = null;
+    await refresh();
+    if (!from || document.querySelector('dialog[open]')) return;
+    const button = [...document.querySelectorAll('#cards button')].find(
+      b => b.dataset.uid === from.uid && b.dataset.action === from.action);
+    (button || $('cardsHeading')).focus();
+  });
 }
 
 $('link').onclick = async () => {
@@ -431,7 +533,7 @@ $('link').onclick = async () => {
   if (label) body.label = label;
   try {
     const r = await post('api/link', body);
-    const text = 'Linked: ' + title(r.card) + (r.warning ? '. ' + r.warning : '');
+    const text = 'Verknüpft: ' + title(r.card) + '.' + (r.warning ? ' ' + r.warning : '');
     show('result', text, r.warning ? 'warn' : 'ok');
     $('label').value = '';
   } catch (e) { show('result', e.message, 'bad'); }
@@ -445,7 +547,7 @@ async function refresh() {
     state = await r.json();
     render();
   } catch (e) {
-    $('status').textContent = 'The box does not answer.';
+    $('status').textContent = NO_ANSWER;
   }
 }
 (async function poll() { await refresh(); setTimeout(poll, 1000); })();

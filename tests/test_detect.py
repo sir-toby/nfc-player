@@ -8,6 +8,9 @@ from nfc_player.detect import (
     DYNAMIC,
     EMPTY,
     NO_CURRENT,
+    NOT_CONNECTED,
+    SEVERAL,
+    UNSUPPORTED,
     Linkable,
     QueueSnapshot,
     Ref,
@@ -70,8 +73,8 @@ def test_detection_table(queue, expected):
 def test_hand_built_queues_are_refused_with_the_playlist_hint(queue):
     result = detect(queue)
     assert isinstance(result, Refused)
-    assert "Save it as a playlist in Music Assistant first" in result.reason
-    assert f"({queue.items} items)" in result.reason
+    assert "Speichere sie in Music Assistant als Playlist" in result.reason
+    assert f"({queue.items} Einträge)" in result.reason
 
 
 def test_items_added_on_top_of_a_playlist_warn_but_link_the_playlist():
@@ -80,8 +83,8 @@ def test_items_added_on_top_of_a_playlist_warn_but_link_the_playlist():
     assert isinstance(result, Linkable)
     assert (result.type, result.uri) == ("playlist", PLAYLIST.uri)
     assert (
-        result.warning
-        == "2 item(s) were added on top of this playlist. Only the playlist is linked."
+        result.warning == "2 Einträge wurden zusätzlich zu dieser Playlist eingereiht. "
+        "Verknüpft wird nur die Playlist."
     )
 
 
@@ -94,7 +97,7 @@ def test_items_added_on_top_of_a_playlist_warn_but_link_the_playlist():
 )
 def test_other_media_types_are_refused(queue):
     result = detect(queue)
-    assert isinstance(result, Refused) and "can't be linked" in result.reason
+    assert isinstance(result, Refused) and "lässt sich nicht verknüpfen" in result.reason
 
 
 # From the MA client's models
@@ -174,7 +177,7 @@ async def test_read_queue_fetches_origins_only_for_a_single_container():
     source = FakeQueueSource(ma_queue(items=3, sources=[PLAYLIST_MAPPING]), items)
     queue = await read_queue(source)
     assert queue.origins == ("library://playlist/12", "library://playlist/12", None)
-    assert detect(queue).warning.startswith("1 item(s) were added")
+    assert detect(queue).warning.startswith("1 Eintrag wurde zusätzlich")
     raw = queue.raw()
     assert raw["item_origins"] == {"library://playlist/12": 2, "(none)": 1}
     assert raw["sources"] == (
@@ -197,3 +200,10 @@ async def test_read_queue_without_items_still_links_without_warning():
 
 async def test_no_queue_for_the_player():
     assert await read_queue(FakeQueueSource(None)) is None
+
+
+@pytest.mark.parametrize("text", [NOT_CONNECTED, EMPTY, DYNAMIC, SEVERAL, UNSUPPORTED, NO_CURRENT])
+def test_reasons_are_german(text):
+    # Shown as they are on the (German) link page, which says "Figur", never "card".
+    assert not any(word in text for word in (" the ", "Try ", "Play ", "queue", "card"))
+    assert any(word in text for word in ("Spiele", "Starte", "Speichere", "Versuche"))

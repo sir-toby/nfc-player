@@ -1,4 +1,4 @@
-"""What "Link card" would link: the target queue's state -> one card's content, or a refusal.
+"""What "Figur verknüpfen" would link: the target queue's state -> one card's content, or a refusal.
 
 The rule (README.md#link-page), read from MA server 2.10.5, where `PlayerQueue.sources` carries
 only container items (album, playlist, ...), never a single track or audiobook:
@@ -78,23 +78,26 @@ class Refused:
 
 Detection = Linkable | Refused
 
-NOT_CONNECTED = "Not connected to Music Assistant right now. Try again in a moment."
-EMPTY = (
-    "Nothing is queued on the box's player. Start a playlist, album, track, audiobook or radio "
-    "station on it in the Music Assistant app."
-)
+# User-facing texts (German: the link page shows them as they are).
+_PLAY_INSTEAD = "eine Playlist, ein Album, einen Titel, ein Hörbuch oder einen Radiosender"
+NOT_CONNECTED = "Gerade keine Verbindung zu Music Assistant. Versuche es gleich noch einmal."
+EMPTY = f"Auf dem Player der Box läuft nichts. Starte in der Music-Assistant-App {_PLAY_INSTEAD}."
 DYNAMIC = (
-    "This is an endless mix (dynamic playlist or station): it has no fixed content to put on a "
-    "card. Play a playlist, album, track, audiobook or radio station instead."
+    "Das ist ein endloser Mix (dynamische Playlist oder Sender) ohne festen Inhalt für eine "
+    f"Figur. Spiele stattdessen {_PLAY_INSTEAD}."
 )
 SEVERAL = (
-    "This queue was put together from several sources or loose items ({items} items). Save it "
-    "as a playlist in Music Assistant first, then play that playlist."
+    "Diese Warteschlange ist aus mehreren Quellen oder einzelnen Titeln zusammengestellt "
+    "({items} Einträge). Speichere sie in Music Assistant als Playlist und spiele dann diese "
+    "Playlist."
 )
-UNSUPPORTED = (
-    "A {media_type} can't be linked. Play a playlist, album, track, audiobook or radio station."
-)
-NO_CURRENT = "Music Assistant has not reported what is queued yet. Try again in a moment."
+UNSUPPORTED = "„{media_type}“ lässt sich nicht verknüpfen. Spiele " + _PLAY_INSTEAD + "."
+NO_CURRENT = "Music Assistant hat noch nicht gemeldet, was läuft. Versuche es gleich noch einmal."
+# Container type -> (dative "this ...", nominative "the ...") for the added-on-top warning.
+_CONTAINER_WORDS = {
+    "playlist": ("dieser Playlist", "die Playlist"),
+    "album": ("diesem Album", "das Album"),
+}
 
 
 def detect(queue: QueueSnapshot | None) -> Detection:
@@ -143,10 +146,9 @@ def _added_on_top(queue: QueueSnapshot, source: Ref) -> str | None:
     added = sum(1 for uri in queue.origins if uri != source.uri)
     if not added:
         return None
-    return (
-        f"{added} item(s) were added on top of this {source.media_type}. "
-        f"Only the {source.media_type} is linked."
-    )
+    this, the = _CONTAINER_WORDS.get(source.media_type, (source.media_type, source.media_type))
+    entries = "1 Eintrag wurde" if added == 1 else f"{added} Einträge wurden"
+    return f"{entries} zusätzlich zu {this} eingereiht. Verknüpft wird nur {the}."
 
 
 # Reading the snapshot from the MA client's models (PlayerQueue, QueueItem, ItemMapping)

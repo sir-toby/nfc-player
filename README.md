@@ -71,7 +71,7 @@ Resume is `play_media(replace)` followed by `play_index(index, seek_position)`, 
 
 1. Put the card on the box. An unknown card starts nothing.
 2. In the MA app, start what the card should play on the box's player (`MA_PLAYER_ID`). The page shows live what would be linked.
-3. Press **Link card**, optionally with a label (e.g. the figure). A card that is already linked shows **Replace link**; replacing keeps its label unless a new one is typed.
+3. Press **Figur verknüpfen** (link card), optionally with a label (e.g. the figure). A card that is already linked shows **Verknüpfung ersetzen** (replace link); replacing keeps its label unless a new one is typed.
 
 The page also lists the cards, renames them (`label`; empty removes it) and removes them. The page asks again on the server at the moment of linking: the card must still lie on the box and the queue must still be linkable; type, URI and name always come from MA, never from the browser.
 

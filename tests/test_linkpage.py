@@ -9,7 +9,7 @@ from music_assistant_models.queue_item import QueueItem, QueueItemOrigin
 
 from nfc_player.cards import CardStore, parse_cards
 from nfc_player.health import create_app
-from nfc_player.linkpage import OnReader, add_link_page, scrub
+from nfc_player.linkpage import PAGE, OnReader, add_link_page, scrub
 from nfc_player.music import NotConnectedError
 from nfc_player.reader import CardOff, CardOn, ReaderStatus
 
@@ -91,8 +91,18 @@ async def post(client, path, body, **headers):
 async def test_page_is_served_with_a_strict_policy(client):
     response = await client.get("/")
     assert response.status == 200
-    assert "Link a card" in await response.text()
+    assert "Figur verknüpfen" in await response.text()
     assert "frame-ancestors 'none'" in response.headers["Content-Security-Policy"]
+
+
+def test_page_is_german_and_uses_html_dialogs():
+    assert '<html lang="de">' in PAGE
+    assert "Figuren" in PAGE and "Hörbuch" in PAGE
+    # Native prompt()/confirm() fail in some in-app browsers.
+    assert "prompt(" not in PAGE and "confirm(" not in PAGE
+    assert PAGE.count("<dialog") == 2 and "showModal()" in PAGE
+    # The strict policy allows no inline handlers.
+    assert " onclick=" not in PAGE and " onsubmit=" not in PAGE
 
 
 async def test_state_shows_reader_card_detection_and_raw_queue(client, setup):
@@ -181,7 +191,10 @@ async def test_replace_keeps_the_label_and_reports_added_items(client, setup):
     on_reader.handle(CardOn("04B0B1B2B3B4B5"))
     body = await (await post(client, "/api/link", {"uid": "04B0B1B2B3B4B5"})).json()
     assert body["card"]["type"] == "album" and body["card"]["label"] == "Red radio"
-    assert body["warning"].startswith("1 item(s) were added on top of this album")
+    assert (
+        body["warning"]
+        == "1 Eintrag wurde zusätzlich zu diesem Album eingereiht. Verknüpft wird nur das Album."
+    )
 
 
 @pytest.mark.parametrize(
@@ -209,7 +222,7 @@ async def test_link_needs_that_card_on_the_reader(client, setup):
     on_reader.handle(CardOn("04CC"))
     response = await post(client, "/api/link", {"uid": "04AA"})
     assert response.status == 409  # a different card
-    assert "not on the box" in (await response.json())["error"]
+    assert "nicht (mehr) auf der Box" in (await response.json())["error"]
     on_reader.handle(CardOff("04CC"))
     assert (await post(client, "/api/link", {"uid": "04CC"})).status == 409
     assert store.get("04AA") is None and store.get("04CC") is None
@@ -241,6 +254,7 @@ async def test_rename_and_remove(client, setup):
 async def test_invalid_input_is_rejected(client, setup, path, body):
     response = await post(client, path, body)
     assert response.status == 400
+    assert (await response.json())["error"].startswith(("Die ", "Der "))
     assert setup[4].read_text() == CARDS
 
 
@@ -273,7 +287,7 @@ async def test_invalid_cards_file_is_not_overwritten(client, setup):
     path = setup[4]
     path.write_text("cards: [broken")
     response = await post(client, "/api/remove", {"uid": "04B0B1B2B3B4B5"})
-    assert response.status == 409 and "invalid" in (await response.json())["error"]
+    assert response.status == 409 and "ungültig" in (await response.json())["error"]
     assert path.read_text() == "cards: [broken"
 
 
