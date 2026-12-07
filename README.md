@@ -4,7 +4,7 @@ A Toniebox-style player: put a figure on the box and its music, audiobook or rad
 
 - **Work:** [issues](https://github.com/sir-toby/nfc-player/issues), slices under [#1](https://github.com/sir-toby/nfc-player/issues/1).
 
-**Status:** card on plays, card off stops after a debounce, music resumes per card ([#6](https://github.com/sir-toby/nfc-player/issues/6)), end of content per type ([#9](https://github.com/sir-toby/nfc-player/issues/9)), the MA app can take over ([#10](https://github.com/sir-toby/nfc-player/issues/10)). No buttons or link page yet.
+**Status:** card on plays, card off stops after a debounce, music resumes per card ([#6](https://github.com/sir-toby/nfc-player/issues/6)), end of content per type ([#9](https://github.com/sir-toby/nfc-player/issues/9)), the MA app can take over ([#10](https://github.com/sir-toby/nfc-player/issues/10)). Cards are linked on the service's own page ([link page](#link-page), [#11](https://github.com/sir-toby/nfc-player/issues/11)). No buttons yet.
 
 ## Shape
 
@@ -13,10 +13,12 @@ One `asyncio` process (`src/nfc_player/`):
 | Module | Job |
 |---|---|
 | `reader.py` | pyscard's `CardMonitor` + `ReaderMonitor` (threads) → `CardOn` / `CardOff` / `ReaderStatus` events. Reads only the UID (`FF CA 00 00 00`); switches the ACR1552U buzzer off on every reader that appears |
-| `cards.py` | `/data/cards.yaml`: UID → `type`, `uri`, `name`, `label`. Re-read when its mtime changes |
+| `cards.py` | `/data/cards.yaml`: UID → `type`, `uri`, `name`, `label`. Written by the link page, re-read when it changes on disk |
 | `player.py` | What an event does: card on → play or resume, card off → debounce, then save position + stop; different card → swap at once; unknown card → log only; queue update → follow the card's content, see it end, detach the card when the MA app takes over |
 | `state.py` | `/data/state.json`: position per music card (and "ended" flags), written atomically on events only |
 | `music.py` | The MA WebSocket, reconnected with backoff; play/resume with repeat mode and autoplay off, stop, the queue position from the client's cache; the target queue's updates → `QueueChanged` events on the same queue as the reader's |
+| `detect.py` | What the link page would link: the target queue's state → content or refusal |
+| `linkpage.py` | The link page and its JSON API, on the same port as `/health` |
 | `health.py` | `GET /health` on port 8080 |
 
 ## Configuration
@@ -35,13 +37,15 @@ Environment variables; [`.env.example`](.env.example) lists them.
 | `ON_END_ALBUM` | `stop` | The same for albums |
 | `ON_END_TRACK` | `stop` | The same for single tracks |
 | `ON_END_AUDIOBOOK` | `stop` | The same for audiobooks. Radio has no setting: a station does not end |
-| `HTTP_PORT` | `8080` | `/health` |
+| `HTTP_PORT` | `8080` | `/health` and the link page |
 | `LOG_LEVEL` | `INFO` | |
 | `INPUT_GID` | – | Host `input` gid, joined by the service (entrypoint) |
 
 ## cards.yaml
 
-See [`cards.example.yaml`](cards.example.yaml). UIDs are upper-case hex; `04:a1:…` is accepted too. A card placed but not listed logs `unknown card <UID>`, which is the way to find a new card's UID. An invalid file keeps the last good mapping and logs the error.
+Owned by the service: the [link page](#link-page) writes it. See [`cards.example.yaml`](cards.example.yaml) for the format. UIDs are upper-case hex; `04:a1:…` is accepted too. A hand edit still works (no restart needed); an invalid file keeps the last good mapping and logs the error, and the link page refuses to write until it is fixed.
+
+Writes are atomic (temp file in the same directory, fsync, `os.replace`) and serialized; the next card placed sees a new link at once.
 
 ## What a card does
 
@@ -60,6 +64,40 @@ See [`cards.example.yaml`](cards.example.yaml). UIDs are upper-case hex; `04:a1:
 | Service stops within the debounce | The removal takes effect at once: position saved, then stop |
 
 Resume is `play_media(replace)` followed by `play_index(index, seek_position)`, so the first item may sound for a moment. With shuffle on in MA, the saved index points at a different item.
+
+## Link page
+
+`http://<box>:8080/` on the LAN, made for a phone. No login, no playback control, no search: the Music Assistant app is the picker.
+
+1. Put the card on the box. An unknown card starts nothing.
+2. In the MA app, start what the card should play on the box's player (`MA_PLAYER_ID`). The page shows live what would be linked.
+3. Press **Link card**, optionally with a label (e.g. the figure). A card that is already linked shows **Replace link**; replacing keeps its label unless a new one is typed.
+
+The page also lists the cards, renames them (`label`; empty removes it) and removes them. The page asks again on the server at the moment of linking: the card must still lie on the box and the queue must still be linkable; type, URI and name always come from MA, never from the browser.
+
+What is linked depends on the target queue:
+
+| MA queue | Linked as |
+|---|---|
+| Exactly one playlist or album source | That playlist or album. Warns if items were added on top (judged from the items' origin); only the playlist/album is linked |
+| No source, one item | That track, audiobook or radio station |
+| Several sources, or several loose items | **Refused**: "Save it as a playlist in Music Assistant first, then play that playlist." |
+| Dynamic (`is_dynamic`: dynamic playlist, provider station, endless mix) | **Refused**: no fixed content. "Play a playlist, album, track, audiobook or radio station instead." |
+| Empty, or no queue | **Refused**: start something in the MA app first |
+| Anything else (artist, podcast episode, …) | **Refused**: that type can't be linked |
+
+The rule lives in [`detect.py`](src/nfc_player/detect.py) as a pure function on a queue snapshot.
+
+API (JSON; the page uses it, `curl` works too):
+
+| | |
+|---|---|
+| `GET /api/state` | Card on the reader (UID, linked card or `null`), the detection result, a raw view of the queue fields the rule reads (`sources`, `items`, `current`, `current_origin`, `is_dynamic`, `item_origins`, …) and all cards. Never contains the MA token; `user:password@` in URLs is masked |
+| `POST /api/link` | `{"uid": "04…", "label": "optional"}`: links the card on the reader to what the queue holds now. 409 if that card is not on the box or the queue is refused |
+| `POST /api/rename` | `{"uid": "04…", "label": "…"}`; empty label removes it |
+| `POST /api/remove` | `{"uid": "04…"}` |
+
+POSTs must have `Content-Type: application/json` and, where the browser sends them, a same-origin `Origin` / `Sec-Fetch-Site`: a foreign web page can't make a browser on the LAN change cards. There is no login on purpose; anyone on the LAN can reach the port.
 
 ## state.json
 
@@ -94,7 +132,7 @@ Written by the service only, next to `cards.yaml`; no need to edit it. Format an
    sudo modprobe -r pn533_usb pn533 nfc
    ```
    Check: `lsmod | grep pn533` prints nothing. Do not run `pcscd` on the host as well.
-2. **Data directory** owned by uid 1000, with a `cards.yaml` in it: `sudo mkdir -p data && sudo chown 1000:1000 data`.
+2. **Data directory** owned by uid 1000 (the link page creates `cards.yaml` in it): `sudo mkdir -p data && sudo chown 1000:1000 data`.
 3. **Music Assistant token:** a dedicated MA user, long-lived token from *Settings → Profile*. It expires after 365 days.
 4. `cp .env.example .env` and fill it in, then:
 
@@ -132,3 +170,16 @@ pyscard is not needed for the tests: `reader.py` imports it only in `Reader.star
 - [ ] Replugging the reader keeps cards working without a container restart.
 - [ ] A finished Audiobookshelf book starts at 0: `play_media(start_position=0)` (schema 102+), else `play_index(0, seek_position=0)` after `play_media`.
 - [ ] Takeover and end detection need the queue to report the card's URI (as a source, the current item or its album/playlist). A card whose URI never shows there is never detached and its end goes unnoticed; lifting it still stops.
+
+## To verify against the running MA
+
+- [ ] The link rule, read from MA server 2.10.5 source, not yet checked against the running server (2.10.15, schema 65). For each kind below: start it on the target player in the MA app, open *What Music Assistant reports* on the link page (or `GET /api/state`) and check that `detection` is right, then adjust [`detect.py`](src/nfc_player/detect.py) if not:
+  1. a library playlist
+  2. an album
+  3. a single track
+  4. an Audiobookshelf audiobook
+  5. a Spotify playlist
+  6. a radio station
+  7. a hand-built queue (several tracks added one by one) → refused
+  8. a dynamic playlist / endless mix → refused
+- [ ] Whether the server reports `origin` on queue items; without it the "added on top" warning never shows (`item_origins` is then all `(none)`).

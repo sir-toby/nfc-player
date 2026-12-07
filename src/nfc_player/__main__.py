@@ -12,6 +12,7 @@ from aiohttp import web
 from .cards import CardStore
 from .config import ConfigError, load_settings
 from .health import create_app
+from .linkpage import OnReader, add_link_page
 from .music import MusicAssistant, QueueChanged
 from .player import Controller
 from .reader import Event, Reader
@@ -32,18 +33,28 @@ async def run() -> None:
         settings.ma_player_id,
         on_queue_change=events.put_nowait,
     )
+    cards = CardStore(settings.cards_file)  # one instance: a link is seen by the next card at once
     controller = Controller(
-        CardStore(settings.cards_file),
+        cards,
         music,
         PositionStore(settings.state_file),
         debounce=settings.card_remove_debounce_seconds,
         resume_window=settings.resume_window_minutes * 60,
         repeat_types=settings.repeat_types,
     )
-    reader = Reader(lambda event: loop.call_soon_threadsafe(events.put_nowait, event))
+    on_reader = OnReader()
+
+    def received(event: Event) -> None:
+        # Fed here, not in the consumer: that one waits for MA, the link page must not.
+        on_reader.handle(event)
+        events.put_nowait(event)
+
+    reader = Reader(lambda event: loop.call_soon_threadsafe(received, event))
 
     # No access log: the Docker healthcheck alone would write a line every 30 s to the SD card.
-    runner = web.AppRunner(create_app(music.down_for, lambda: reader.present), access_log=None)
+    app = create_app(music.down_for, lambda: reader.present)
+    add_link_page(app, cards, music, on_reader, lambda: reader.present)
+    runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", settings.http_port).start()
 
