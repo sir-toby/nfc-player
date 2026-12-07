@@ -1,7 +1,7 @@
 """GET /health: 200 while the loop answers and MA is connected or down < 2 min, else 503.
 
 A missing reader shows in the JSON, not in the status code: a pulled cable is not a container
-failure (stack README, Health).
+failure (README.md#health).
 """
 
 from collections.abc import Callable

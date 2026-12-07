@@ -2,8 +2,6 @@
 
 A Toniebox-style player: put a figure on the box and its music, audiobook or radio station plays through [Music Assistant](https://music-assistant.io/); lift it and playback stops.
 
-- **What it does and why:** [app README](https://github.com/sir-toby/self-host/blob/main/home-automation/nfc-player/README.md) in `sir-toby/self-host`.
-- **How it runs on the Pi 4:** [stack README](https://github.com/sir-toby/self-host/blob/main/deploy/stacks/nfc-player/README.md).
 - **Work:** [issues](https://github.com/sir-toby/nfc-player/issues), slices under [#1](https://github.com/sir-toby/nfc-player/issues/1).
 
 **Status:** card on plays, card off stops after a debounce, music resumes per card ([#6](https://github.com/sir-toby/nfc-player/issues/6)). No buttons or link page yet.
@@ -23,9 +21,11 @@ One `asyncio` process (`src/nfc_player/`):
 
 ## Configuration
 
+Environment variables; [`.env.example`](.env.example) lists them.
+
 | Variable | Default | |
 |---|---|---|
-| `MA_URL` | `ws://192.168.178.95:8095/ws` | Music Assistant WebSocket |
+| `MA_URL` | – (required) | Music Assistant WebSocket, e.g. `ws://<ma-host>:8095/ws` |
 | `MA_TOKEN` | – (required) | Long-lived token of the dedicated MA user |
 | `MA_PLAYER_ID` | – (required) | The one target player |
 | `NFC_PLAYER_DATA` | `/data` | Holds `cards.yaml` and `state.json` |
@@ -76,11 +76,36 @@ Written by the service only, next to `cards.yaml`; no need to edit it. Format an
 - Debian trixie, `pcscd` + `libccid` + `python3-pyscard` from Debian, the rest in a venv.
 - The entrypoint starts `pcscd --foreground --disable-polkit` as root and the service as uid 1000 (`setpriv`). If either exits, the container exits.
 - `ifdDriverOptions=0x0001` is set in libccid's `Info.plist` at build time, so the buzzer-off escape command is allowed.
-- CI builds the arm64 image on every push. A push to `main` publishes `:latest` and `:<git sha>`; until 1.0.0 the Pi follows `:latest` through Komodo's image poll ([update policy](https://github.com/sir-toby/self-host/blob/main/deploy/stacks/nfc-player/README.md#update-policy)), so **a merge to `main` is a deploy**. A tag `vX.Y.Z` publishes `:X.Y.Z`.
+- CI builds the arm64 image on every push. A push to `main` publishes `ghcr.io/sir-toby/nfc-player:latest` and `:<git sha>`; a tag `vX.Y.Z` publishes `:X.Y.Z`.
 
-## Running on the Pi
+## Running it
 
-Through Komodo only: the stack is [`deploy/stacks/nfc-player`](https://github.com/sir-toby/self-host/tree/main/deploy/stacks/nfc-player) in `sir-toby/self-host`.
+1. **Blacklist the kernel NFC driver** on the host; it claims the reader before pcscd can:
+   ```sh
+   printf 'blacklist pn533_usb\nblacklist pn533\nblacklist nfc\n' | sudo tee /etc/modprobe.d/blacklist-nfc.conf
+   sudo modprobe -r pn533_usb pn533 nfc
+   ```
+   Check: `lsmod | grep pn533` prints nothing. Do not run `pcscd` on the host as well.
+2. **Data directory** owned by uid 1000, with a `cards.yaml` in it: `sudo mkdir -p data && sudo chown 1000:1000 data`.
+3. **Music Assistant token:** a dedicated MA user, long-lived token from *Settings → Profile*. It expires after 365 days.
+4. `cp .env.example .env` and fill it in, then:
+
+```yaml
+services:
+  nfc-player:
+    image: ghcr.io/sir-toby/nfc-player:latest
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data              # a directory, not single files: the atomic rename needs it
+      - /dev/bus/usb:/dev/bus/usb
+    device_cgroup_rules:
+      - 'c 189:* rmw'             # USB; a replugged reader comes back without a recreate
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')"]
+```
 
 ## Development
 

@@ -1,4 +1,4 @@
-"""Settings from the environment. Names match the stack README's Environment section."""
+"""Settings from the environment. Documented in README.md#configuration and .env.example."""
 
 import os
 from dataclasses import dataclass
@@ -50,7 +50,7 @@ def _number(env: dict[str, str], name: str, default: float) -> float:
 def load_settings(env: dict[str, str] | None = None) -> Settings:
     env = dict(os.environ) if env is None else env
     return Settings(
-        ma_url=env.get("MA_URL", "ws://192.168.178.95:8095/ws"),
+        ma_url=_required(env, "MA_URL"),
         ma_token=_required(env, "MA_TOKEN"),
         ma_player_id=_required(env, "MA_PLAYER_ID"),
         data_dir=Path(env.get("NFC_PLAYER_DATA", "/data")),
