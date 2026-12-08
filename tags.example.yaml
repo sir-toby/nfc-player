@@ -1,5 +1,7 @@
 # Copy to /data/tags.yaml. UIDs: as logged by "unknown tag <UID>" when a tag is placed.
 # Types: playlist, album, track, audiobook, radio. URIs as Music Assistant names them.
+# One more type, voice, is written by the link page for a recorded message (README.md#voice-figures):
+# its uri points to a file the service stores and serves itself; don't write one by hand.
 version: 1
 tags:
   04A1B2C3D4E580:

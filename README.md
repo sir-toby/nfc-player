@@ -1,10 +1,10 @@
 # nfc-player
 
-A Toniebox-style player: put a figure on the box and its music, audiobook or radio station plays through [Music Assistant](https://music-assistant.io/); lift it and playback stops.
+A Toniebox-style player: put a figure on the box and its music, audiobook, radio station or voice message plays through [Music Assistant](https://music-assistant.io/); lift it and playback stops.
 
 - **Work:** [issues](https://github.com/sir-toby/nfc-player/issues), slices under [#1](https://github.com/sir-toby/nfc-player/issues/1).
 
-**Status:** tag on plays, tag off stops after a debounce, music resumes per tag ([#6](https://github.com/sir-toby/nfc-player/issues/6)), end of content per type ([#9](https://github.com/sir-toby/nfc-player/issues/9)), the MA app can take over ([#10](https://github.com/sir-toby/nfc-player/issues/10)). Tags are linked on the service's own page ([link page](#link-page), [#11](https://github.com/sir-toby/nfc-player/issues/11)). No buttons yet.
+**Status:** tag on plays, tag off stops after a debounce, music resumes per tag ([#6](https://github.com/sir-toby/nfc-player/issues/6)), end of content per type ([#9](https://github.com/sir-toby/nfc-player/issues/9)), the MA app can take over ([#10](https://github.com/sir-toby/nfc-player/issues/10)). Tags are linked on the service's own page ([link page](#link-page), [#11](https://github.com/sir-toby/nfc-player/issues/11)), or get a recorded message ([voice figures](#voice-figures), [#18](https://github.com/sir-toby/nfc-player/issues/18)). No buttons yet.
 
 ## Shape
 
@@ -19,6 +19,7 @@ One `asyncio` process (`src/nfc_player/`):
 | `music.py` | The MA WebSocket, reconnected with backoff; play/resume with repeat mode and autoplay off, stop, the queue position from the client's cache; the target queue's updates → `QueueChanged` events on the same queue as the reader's |
 | `detect.py` | What the link page would link: the target queue's state → content or refusal |
 | `linkpage.py` | The link page and its JSON API, on the same port as `/health` |
+| `voice.py` | Voice messages in `/data/voice/`: sniffing, atomic writes, deleting files no tag points to |
 | `health.py` | `GET /health` on port 8080 |
 
 ## Configuration
@@ -30,14 +31,15 @@ Environment variables; [`.env.example`](.env.example) lists them.
 | `MA_URL` | – (required) | Music Assistant WebSocket, e.g. `ws://<ma-host>:8095/ws` |
 | `MA_TOKEN` | – (required) | Long-lived token of the dedicated MA user |
 | `MA_PLAYER_ID` | – (required) | The one target player |
-| `NFC_PLAYER_DATA` | `/data` | Holds `tags.yaml` and `state.json` |
+| `NFC_PLAYER_DATA` | `/data` | Holds `tags.yaml`, `state.json` and `voice/` |
 | `TAG_REMOVE_DEBOUNCE_SECONDS` | `2` | A tag lifted and put back within this time changes nothing. |
 | `RESUME_WINDOW_MINUTES` | `30` | A music tag placed again within this time resumes, later it starts over |
 | `ON_END_PLAYLIST` | `repeat` | What happens when a playlist runs out: `repeat` (MA repeat mode *all*) or `stop` (repeat *off*) |
 | `ON_END_ALBUM` | `stop` | The same for albums |
-| `ON_END_TRACK` | `stop` | The same for single tracks |
+| `ON_END_TRACK` | `stop` | The same for single tracks and voice messages |
 | `ON_END_AUDIOBOOK` | `stop` | The same for audiobooks. Radio has no setting: a station does not end |
 | `HTTP_PORT` | `8080` | `/health` and the link page |
+| `VOICE_BASE_URL` | – | The address Music Assistant reaches this service at, e.g. `http://<box>:8080`. Unset: [voice figures](#voice-figures) are off |
 | `LOG_LEVEL` | `INFO` | |
 | `INPUT_GID` | – | Host `input` gid, joined by the service (entrypoint) |
 
@@ -58,6 +60,7 @@ An older `cards.yaml` (the name before the rename) is not read; re-link the figu
 | Music (`playlist`, `album`, `track`) | Last played less than `RESUME_WINDOW_MINUTES` ago: same queue item and second. Otherwise from the start |
 | `audiobook` | Played again; Audiobookshelf keeps the position |
 | `radio` | Played again (live) |
+| `voice` | Always from the start; nothing saved in `state.json`. Repeats per `ON_END_TRACK` |
 | Every start | The queue's repeat mode is set per `ON_END_*` (the MA app may have changed it), MA's autoplay ("don't stop the music") is switched off |
 | Content ran out (`stop`) | Playback ends; the tag is still attached. Next placement starts at the top, a finished audiobook too (once, overriding Audiobookshelf's position at the end) |
 | Other music started in the MA app | Last action wins: the tag is detached. Its last position seen in the queue is saved; lifting it does nothing; placing it again resumes as usual. Pause, skip and volume from the app are simply adopted |
@@ -94,12 +97,31 @@ API (JSON; the page uses it, `curl` works too):
 
 | | |
 |---|---|
-| `GET /api/state` | Tag on the reader (UID, linked tag or `null`), the detection result, a raw view of the queue fields the rule reads (`sources`, `items`, `current`, `current_origin`, `is_dynamic`, `item_origins`, …) and all tags. Never contains the MA token; `user:password@` in URLs is masked |
+| `GET /api/state` | Tag on the reader (UID, linked tag or `null`), the detection result, a raw view of the queue fields the rule reads (`sources`, `items`, `current`, `current_origin`, `is_dynamic`, `item_origins`, …) and all tags (a voice tag with `voice_file`, its path for the preview); `voice`: whether voice figures are on. Never contains the MA token; `user:password@` in URLs is masked |
 | `POST /api/link` | `{"uid": "04…", "label": "optional"}`: links the tag on the reader to what the queue holds now. 409 if that tag is not on the box or the queue is refused |
 | `POST /api/rename` | `{"uid": "04…", "label": "…"}`; empty label removes it |
 | `POST /api/remove` | `{"uid": "04…"}` |
+| `POST /api/voice` | multipart: `uid`, `file`, optional `name` (default „Sprachnachricht“) and `label` (a new figure only). See [voice figures](#voice-figures) |
+| `GET /voice/<file>` | A stored message, for MA and the page's preview. Only names the service generated |
 
-POSTs must have `Content-Type: application/json` and, where the browser sends them, a same-origin `Origin` / `Sec-Fetch-Site`: a foreign web page can't make a browser on the LAN change tags. There is no login on purpose; anyone on the LAN can reach the port.
+POSTs must have `Content-Type: application/json` (`/api/voice`: `multipart/form-data`) and, where the browser sends them, a same-origin `Origin` / `Sec-Fetch-Site`: a foreign web page can't make a browser on the LAN change tags. There is no login on purpose; anyone on the LAN can reach the port.
+
+## Voice figures
+
+A figure that plays a voice message: recorded on the link page or uploaded there (e.g. a voice note from a messenger). One message per figure; a new one replaces the old. Needs `VOICE_BASE_URL`.
+
+- **Figure on the box** (new, linked to music, or already a voice figure): **Sprachnachricht aufnehmen oder hochladen** below the link button. A music link is replaced, with the same note as a relink; the label stays.
+- **Figure not on the box:** a voice figure in *Deine Figuren* has **Nachricht ersetzen**. A new voice figure has to lie on the box once.
+- The dialog records (**Aufnehmen**) or takes a file (**Datei hochladen**), plays it back on the phone, and saves it under an optional name. Recording needs a secure context: open the page over HTTPS (a reverse proxy); over plain `http://<box>:8080` only upload is offered. The page plays messages on the phone only, never on the box.
+
+| | |
+|---|---|
+| File | `/data/voice/<random id>.<ext>`, next to `tags.yaml`. The extension comes from the first bytes: Ogg, WebM/Matroska, MP4/M4A, MP3, WAV, FLAC; anything else is refused. Max 20 MB, checked while the upload streams in. No transcoding: MA decodes it with ffmpeg |
+| tags.yaml | `type: voice`, `uri: builtin://track/<VOICE_BASE_URL>/voice/<file>`, `name` = the message's name |
+| Writes | The file goes to a temp name, fsync, rename; then `tags.yaml`. If that fails, the new file is deleted. A file no tag points to is deleted after each change and once at startup |
+| Serving | `GET /voice/<file>`, no login, like the rest of the page; MA fetches the message from there, so `VOICE_BASE_URL` must be an address the MA host reaches. It can't be taken from the request: the phone may come through a proxy MA can't reach |
+
+Why `builtin://track/…`: MA (2.10) takes a plain `http://` URL without music tags for a *sound effect*, which never ends, so the end of content would never be seen. The `track` prefix makes it a track; the queue then reports the end like any other track.
 
 ## state.json
 
@@ -183,6 +205,8 @@ pyscard is not needed for the tests: `reader.py` imports it only in `Reader.star
 - [ ] Replugging the reader keeps tags working without a container restart.
 - [ ] A finished Audiobookshelf book starts at 0: `play_media(start_position=0)` (schema 102+), else `play_index(0, seek_position=0)` after `play_media`.
 - [ ] Takeover and end detection need the queue to report the tag's URI (as a source, the current item or its album/playlist). A tag whose URI never shows there is never detached and its end goes unnoticed; lifting it still stops.
+
+- [ ] Voice figures (#18): a message recorded over HTTPS on a phone plays to the end and stops; a replaced message plays the new one; a messenger `.opus` upload plays. Whether the queue reports the `builtin://track/…` URI, so lifting, takeover and end detection follow it.
 
 ## To verify against the running MA
 
