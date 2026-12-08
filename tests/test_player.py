@@ -14,6 +14,7 @@ LION = Tag("04CC", "album", "library://album/3", "Löwenzahn")
 BOOK = Tag("04BB", "audiobook", "abs://audiobook/7", "Grüffelo")
 RADIO = Tag("04DD", "radio", "library://radio/1", "Klassik Radio")
 SONG = Tag("04EE", "track", "library://track/5", "Schlaflied")
+VOICE = Tag("04FF", "voice", "builtin://track/http://box:8080/voice/a.webm", "Gute Nacht")
 FOREIGN = "library://album/99"  # started in the MA app
 
 NOW = 1_800_000_000.0
@@ -351,7 +352,7 @@ TAKEOVER = plays(FOREIGN, 0, 5.0)
 
 @pytest.mark.parametrize(
     ("tag", "repeat"),
-    [(ELEPHANT, True), (LION, False), (SONG, False), (BOOK, False), (RADIO, None)],
+    [(ELEPHANT, True), (LION, False), (SONG, False), (BOOK, False), (RADIO, None), (VOICE, False)],
 )
 async def test_start_sets_the_repeat_mode_of_the_tags_type(tag, repeat):
     box = Box(tag)
@@ -414,6 +415,33 @@ async def test_finished_audiobook_starts_from_the_beginning_once():
     await box.scheduler.fire()
     await box.events(TagOn("04BB"))  # from here on Audiobookshelf resumes again
     assert box.music.options[-1]["from_start"] is False
+
+
+async def test_voice_always_plays_from_the_start_and_saves_nothing():
+    box = Box(VOICE)
+    await box.events(TagOn("04FF"), plays(VOICE.uri, 0, 4.0), TagOff("04FF"))
+    box.music.positions[VOICE.uri] = Position(0, 4.0)
+    await box.scheduler.fire()
+    await box.events(TagOn("04FF"), plays(VOICE.uri, 0, 1.0), ended(VOICE.uri))
+    await box.events(TagOff("04FF"))
+    await box.scheduler.fire()
+    await box.events(TagOn("04FF"), plays(VOICE.uri, 0, 2.0), TAKEOVER)
+    assert box.controller.current is None  # detached, without a position
+    assert box.music.calls == [
+        ("play", VOICE.uri, None),
+        ("stop",),
+        ("play", VOICE.uri, None),
+        ("stop",),
+        ("play", VOICE.uri, None),
+    ]
+    assert box.positions.writes == 0
+    assert box.music.options[-1] == {"repeat": False, "from_start": False}
+
+
+async def test_voice_repeats_when_tracks_do():
+    box = Box(VOICE, repeat_types=frozenset({"track", "voice"}))
+    await box.events(TagOn("04FF"))
+    assert box.music.options == [{"repeat": True, "from_start": False}]
 
 
 async def test_radio_never_ends():

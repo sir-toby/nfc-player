@@ -11,6 +11,7 @@
   and whatever plays stops then. Its UID is logged, which is how a new tag is found.
 - Content that runs out repeats or stops per type (`repeat_types`). Content that ended starts
   at the top next time, a finished audiobook too.
+- A voice message always plays from the start: no resume, nothing saved, not even its end.
 - Last action wins: once MA's queue no longer plays the tag's content (other music started
   in the MA app), the tag is detached. Its last position seen in the queue is saved, lifting
   it does nothing, placing it again resumes. Pause, skip or volume from the app are not a
@@ -35,7 +36,7 @@ from .tags import Tag, normalize_uid
 log = logging.getLogger(__name__)
 
 MUSIC_TYPES = frozenset({"playlist", "album", "track"})
-ENDING_TYPES = MUSIC_TYPES | {"audiobook"}  # radio is live, it never ends
+ENDING_TYPES = MUSIC_TYPES | {"audiobook", "voice"}  # radio is live, it never ends
 
 
 class Tags(Protocol):
@@ -271,9 +272,10 @@ class Controller:
             self._last_position = queue.position
         if queue.ended and not self._ended and tag.type in ENDING_TYPES:
             log.info("%s ended", tag.name)
-            self._positions.put(
-                tag.uid, TagPosition(tag.uri, 0, 0.0, played_at=self._clock(), ended=True)
-            )
+            if tag.type != "voice":  # starts from the top anyway
+                self._positions.put(
+                    tag.uid, TagPosition(tag.uri, 0, 0.0, played_at=self._clock(), ended=True)
+                )
         self._ended = queue.ended
 
     def _detach(self, tag: Tag) -> None:

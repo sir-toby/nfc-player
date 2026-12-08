@@ -9,6 +9,13 @@ Format (version 1):
         uri: library://playlist/12
         name: Kinderlieder
         label: Blue elephant
+      04B7C2D1E2F380:
+        type: voice
+        uri: builtin://track/http://box:8080/voice/Xq3...Zw.webm
+        name: Gute Nacht von Oma
+        label: Oma
+
+`voice` is a message stored by the service itself (voice.py), not content from MA.
 
 The service owns the file: the link page writes it (atomically, writes serialized by the
 caller). It is re-read whenever it changes on disk, so a hand edit still needs no restart.
@@ -26,7 +33,7 @@ from .state import write_atomically
 log = logging.getLogger(__name__)
 
 FORMAT_VERSION = 1
-CONTENT_TYPES = frozenset({"playlist", "album", "track", "audiobook", "radio"})
+CONTENT_TYPES = frozenset({"playlist", "album", "track", "audiobook", "radio", "voice"})
 
 
 class TagsError(Exception):
@@ -166,6 +173,10 @@ class TagStore:
         tags = self._read_for_write()
         del tags[normalize_uid(uid)]
         self._write(tags)
+
+    def read(self) -> dict[str, Tag]:
+        """The file as it is on disk, not the cache; TagsError if it is invalid."""
+        return self._read_for_write()
 
     def _read_for_write(self) -> dict[str, Tag]:
         try:

@@ -53,3 +53,20 @@ def test_on_end_from_env():
 def test_bad_on_end_is_a_config_error():
     with pytest.raises(ConfigError, match="ON_END_ALBUM"):
         load_settings(REQUIRED | {"ON_END_ALBUM": "loop"})
+
+
+def test_voice_repeats_with_tracks():
+    assert "voice" not in load_settings(REQUIRED).repeat_types
+    assert load_settings(REQUIRED | {"ON_END_TRACK": "repeat"}).repeat_types >= {"track", "voice"}
+
+
+def test_voice_base_url_is_optional_and_loses_its_trailing_slash():
+    assert load_settings(REQUIRED).voice_base_url is None
+    env = REQUIRED | {"VOICE_BASE_URL": " http://box.lan:8080/ "}
+    assert load_settings(env).voice_base_url == "http://box.lan:8080"
+
+
+@pytest.mark.parametrize("value", ["box:8080", "ftp://box", "http://", "http://box/?a=1"])
+def test_bad_voice_base_url_is_a_config_error(value):
+    with pytest.raises(ConfigError, match="VOICE_BASE_URL"):
+        load_settings(REQUIRED | {"VOICE_BASE_URL": value})

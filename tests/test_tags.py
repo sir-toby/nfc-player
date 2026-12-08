@@ -216,3 +216,13 @@ def test_invalid_file_is_logged_once_per_version(tmp_path, caplog):
         store.get("04AA")
         store.all()
     assert caplog.text.count("is invalid") == 1
+
+
+def test_voice_tag_round_trips_through_the_file(tmp_path):
+    store = TagStore(tmp_path / "tags.yaml")
+    uri = "builtin://track/http://box:8080/voice/AAAAAAAAAAAAAAAAAAAAAA.webm"
+    store.link("04FF", "voice", uri, "Gute Nacht", "Oma")
+    text = (tmp_path / "tags.yaml").read_text()
+    assert "type: voice" in text
+    assert parse_tags(text)["04FF"] == Tag("04FF", "voice", uri, "Gute Nacht", "Oma")
+    assert store.read() == {"04FF": Tag("04FF", "voice", uri, "Gute Nacht", "Oma")}

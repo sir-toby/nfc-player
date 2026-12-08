@@ -3,6 +3,7 @@
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 class ConfigError(Exception):
@@ -25,10 +26,14 @@ class Settings:
     resume_window_minutes: float = 30.0
     tag_remove_debounce_seconds: float = 2.0
     on_end: dict[str, str] = field(default_factory=lambda: dict(ON_END_DEFAULTS))
+    voice_base_url: str | None = None
 
     @property
     def repeat_types(self) -> frozenset[str]:
-        return frozenset(kind for kind, action in self.on_end.items() if action == "repeat")
+        kinds = {kind for kind, action in self.on_end.items() if action == "repeat"}
+        if "track" in kinds:
+            kinds.add("voice")  # a voice message is a single track
+        return frozenset(kinds)
 
     @property
     def tags_file(self) -> Path:
@@ -68,6 +73,16 @@ def _on_end(env: dict[str, str]) -> dict[str, str]:
     return on_end
 
 
+def _base_url(env: dict[str, str], name: str) -> str | None:
+    raw = env.get(name, "").strip()
+    if not raw:
+        return None
+    parts = urlsplit(raw)
+    if parts.scheme not in ("http", "https") or not parts.netloc or parts.query or parts.fragment:
+        raise ConfigError(f"{name} must be an http(s) URL like http://<box>:8080, got {raw!r}")
+    return raw.rstrip("/")
+
+
 def load_settings(env: dict[str, str] | None = None) -> Settings:
     env = dict(os.environ) if env is None else env
     return Settings(
@@ -80,4 +95,5 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         resume_window_minutes=_number(env, "RESUME_WINDOW_MINUTES", 30.0),
         tag_remove_debounce_seconds=_number(env, "TAG_REMOVE_DEBOUNCE_SECONDS", 2.0),
         on_end=_on_end(env),
+        voice_base_url=_base_url(env, "VOICE_BASE_URL"),
     )
