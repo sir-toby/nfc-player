@@ -206,7 +206,7 @@ pyscard is not needed for the tests: `reader.py` imports it only in `Reader.star
 - [ ] A finished Audiobookshelf book starts at 0: `play_media(start_position=0)` (schema 102+), else `play_index(0, seek_position=0)` after `play_media`.
 - [ ] Takeover and end detection need the queue to report the tag's URI (as a source, the current item or its album/playlist). A tag whose URI never shows there is never detached and its end goes unnoticed; lifting it still stops.
 
-- [ ] Voice figures (#18): a message recorded over HTTPS on a phone plays to the end and stops; a replaced message plays the new one; a messenger `.opus` upload plays. Whether the queue reports the `builtin://track/…` URI, so lifting, takeover and end detection follow it.
+- [ ] Voice figures (#18): a message recorded over HTTPS on a phone plays to the end and stops; a replaced message plays the new one; a messenger `.opus` upload plays. (Seen against MA 2.10.15: the queue's current item reports the `builtin://track/…` URI unchanged and `ended` at the end, so lifting, takeover and end detection follow it.)
 
 ## To verify against the running MA
 
