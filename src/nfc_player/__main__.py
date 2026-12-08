@@ -17,6 +17,7 @@ from .player import Controller
 from .reader import Event, Reader
 from .state import PositionStore
 from .tags import TagStore
+from .voice import VoiceFiles
 
 log = logging.getLogger("nfc_player")
 
@@ -60,7 +61,8 @@ async def run() -> None:
     # No access log: the Docker healthcheck alone would write a line every 30 s to the SD card.
     token = TokenExpiry(settings.ma_token)
     app = create_app(music.down_for, lambda: reader.present, token.days_left)
-    add_link_page(app, tags, music, on_reader, lambda: reader.present)
+    voice = VoiceFiles(settings.data_dir, settings.voice_base_url)
+    add_link_page(app, tags, music, on_reader, lambda: reader.present, voice)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", settings.http_port).start()
@@ -74,6 +76,8 @@ async def run() -> None:
         warn_task = asyncio.create_task(warn_token_daily(token))
         reader.start()
         log.info("nfc-player running, target player %s", settings.ma_player_id)
+        if not voice.enabled:
+            log.info("VOICE_BASE_URL not set: voice messages are off")
 
         async def consume() -> None:
             # A tag already on the reader is reported at once, before MA is connected; held

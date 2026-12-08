@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from aiohttp import FormData
 from aiohttp.test_utils import TestClient, TestServer
 from music_assistant_models.enums import MediaType, PlaybackState
 from music_assistant_models.media_items import ItemMapping, Radio, Track
@@ -9,10 +10,11 @@ from music_assistant_models.queue_item import QueueItem, QueueItemOrigin
 
 from nfc_player.detect import SINGLE_TRACK
 from nfc_player.health import create_app
-from nfc_player.linkpage import PAGE, OnReader, add_link_page, scrub
+from nfc_player.linkpage import PAGE, PAGE_HEADERS, OnReader, add_link_page, scrub
 from nfc_player.music import NotConnectedError
 from nfc_player.reader import ReaderStatus, TagOff, TagOn
 from nfc_player.tags import TagStore, parse_tags
+from nfc_player.voice import VoiceFiles
 
 TOKEN = "secret-ma-token-123"
 PLAYLIST = ItemMapping(
@@ -101,7 +103,7 @@ def test_page_is_german_and_uses_html_dialogs():
     assert "Deine Figuren" in PAGE and "Radiosender" in PAGE
     # Native prompt()/confirm() fail in some in-app browsers.
     assert "prompt(" not in PAGE and "confirm(" not in PAGE
-    assert PAGE.count("<dialog") == 2 and "showModal()" in PAGE
+    assert PAGE.count("<dialog") == 3 and "showModal()" in PAGE
     # The strict policy allows no inline handlers.
     assert " onclick=" not in PAGE and " onsubmit=" not in PAGE
 
@@ -116,7 +118,7 @@ def test_page_layout_follows_the_link_flow():
     # Only the technical details fold away; the tag ID is shown nowhere else.
     assert PAGE.count("<details") == 1
     assert 'placeholder="Name der Figur, z. B. „Rentier“"' in PAGE
-    assert PAGE.count('maxlength="60"') == 2
+    assert PAGE.count('maxlength="60"') == 3
     assert '<label for="renameInput">Name der Figur</label>' in PAGE
 
 
@@ -364,3 +366,273 @@ def test_scrub_removes_userinfo_only():
     assert scrub({"a": ["http://u:p@h/x", "library://playlist/1"]}) == {
         "a": ["http://***@h/x", "library://playlist/1"]
     }
+
+
+# Voice messages (#18)
+
+BASE = "http://box.lan:8080"
+WEBM = b"\x1a\x45\xdf\xa3" + bytes(200)
+OGG = b"OggS\x00\x02" + bytes(200)
+RADIO_UID = "04B0B1B2B3B4B5"
+
+
+@pytest.fixture
+def voice_setup(tmp_path):
+    path = tmp_path / "tags.yaml"
+    path.write_text(TAGS)
+    store = TagStore(path)
+    on_reader = OnReader()
+    voice = VoiceFiles(tmp_path, BASE)
+    app = create_app(lambda: 0.0, lambda: True, lambda: None)
+    add_link_page(
+        app, store, FakeMusic(ma_queue(), [from_playlist()] * 12), on_reader, lambda: True, voice
+    )
+    return app, store, on_reader, voice, path
+
+
+@pytest.fixture
+async def voice_client(voice_setup):
+    async with TestClient(TestServer(voice_setup[0])) as client:
+        yield client
+
+
+def form(uid, data=WEBM, **fields) -> FormData:
+    body = FormData()
+    body.add_field("uid", uid)
+    for key, value in fields.items():
+        body.add_field(key, value)
+    body.add_field("file", data, filename="aufnahme.html", content_type="text/html")
+    return body
+
+
+def files(voice) -> list[str]:
+    return sorted(p.name for p in voice.directory.iterdir()) if voice.directory.exists() else []
+
+
+async def test_voice_for_a_new_tag_on_the_reader(voice_client, voice_setup):
+    _, store, on_reader, voice, path = voice_setup
+    on_reader.handle(TagOn("04ff"))
+    response = await voice_client.post("/api/voice", data=form("04ff", label=" Oma "))
+    assert response.status == 200
+    tag = (await response.json())["tag"]
+    [name] = files(voice)
+    assert name.endswith(".webm")  # from the bytes, not from the browser's file name
+    assert tag == {
+        "uid": "04FF",
+        "type": "voice",
+        "uri": f"builtin://track/{BASE}/voice/{name}",
+        "name": "Sprachnachricht",
+        "label": "Oma",
+        "voice_file": f"voice/{name}",
+    }
+    assert parse_tags(path.read_text())["04FF"].uri == tag["uri"]
+
+    state = await (await voice_client.get("/api/state")).json()
+    assert state["voice"] is True
+    assert state["on_reader"]["tag"]["voice_file"] == f"voice/{name}"
+    served = await voice_client.get(f"/voice/{name}")
+    assert served.status == 200 and served.headers["Content-Type"] == "audio/webm"
+    assert await served.read() == WEBM
+
+
+async def test_voice_replaces_a_music_link_on_the_reader_and_keeps_the_label(
+    voice_client, voice_setup
+):
+    _, store, on_reader, voice, _ = voice_setup
+    on_reader.handle(TagOn(RADIO_UID))
+    response = await voice_client.post("/api/voice", data=form(RADIO_UID, OGG, name="Gruß"))
+    assert response.status == 200
+    tag = store.get(RADIO_UID)
+    assert (tag.type, tag.name, tag.label) == ("voice", "Gruß", "Red radio")
+    assert files(voice)[0].endswith(".ogg")
+
+
+async def test_replacing_a_message_deletes_the_old_file(voice_client, voice_setup):
+    _, store, on_reader, voice, _ = voice_setup
+    on_reader.handle(TagOn("04FF"))
+    await voice_client.post("/api/voice", data=form("04FF"))
+    [old] = files(voice)
+    on_reader.handle(TagOff("04FF"))  # flow 2: no need to lie on the box any more
+    response = await voice_client.post("/api/voice", data=form("04FF", OGG, name="Neu"))
+    assert response.status == 200
+    [new] = files(voice)
+    assert new != old and new.endswith(".ogg")
+    assert store.get("04FF").name == "Neu"
+    assert (await voice_client.get(f"/voice/{old}")).status == 404
+
+
+@pytest.mark.parametrize("uid", ["04FF", RADIO_UID])  # unknown, linked to music
+async def test_voice_needs_the_tag_on_the_reader_unless_it_is_a_voice_tag(
+    voice_client, voice_setup, uid
+):
+    _, _, on_reader, voice, path = voice_setup
+    on_reader.handle(TagOn("04AA"))  # another tag lies on the box
+    response = await voice_client.post("/api/voice", data=form(uid))
+    assert response.status == 409
+    assert "nicht (mehr) auf der Box" in (await response.json())["error"]
+    assert files(voice) == [] and path.read_text() == TAGS
+
+
+async def test_voice_is_off_without_a_base_url(tmp_path):
+    (tmp_path / "tags.yaml").write_text(TAGS)
+    on_reader = OnReader()
+    app = create_app(lambda: 0.0, lambda: True, lambda: None)
+    music = FakeMusic(ma_queue(), [from_playlist()] * 12)
+    add_link_page(
+        app,
+        TagStore(tmp_path / "tags.yaml"),
+        music,
+        on_reader,
+        lambda: True,
+        VoiceFiles(tmp_path, None),
+    )
+    on_reader.handle(TagOn("04FF"))
+    async with TestClient(TestServer(app)) as client:
+        assert (await (await client.get("/api/state")).json())["voice"] is False
+        response = await client.post("/api/voice", data=form("04FF"))
+        assert response.status == 409
+        assert "VOICE_BASE_URL" in (await response.json())["error"]
+    assert not (tmp_path / "voice").exists()
+
+
+async def test_voice_refuses_what_is_not_audio(voice_client, voice_setup):
+    _, _, on_reader, voice, path = voice_setup
+    on_reader.handle(TagOn("04FF"))
+    response = await voice_client.post("/api/voice", data=form("04FF", b"<html><script>"))
+    assert response.status == 400 and "keine Audiodatei" in (await response.json())["error"]
+    assert files(voice) == [] and path.read_text() == TAGS
+
+
+async def test_voice_size_is_checked_while_streaming(voice_client, voice_setup, monkeypatch):
+    _, _, on_reader, voice, path = voice_setup
+    on_reader.handle(TagOn("04FF"))
+    # Larger than aiohttp's default client_max_size (1 MiB): streamed, so not cut off by it.
+    big = WEBM + bytes(2 * 2**20)
+    assert (await voice_client.post("/api/voice", data=form("04FF", big))).status == 200
+    monkeypatch.setattr("nfc_player.voice.MAX_BYTES", 2**20)  # below the Content-Length check
+    response = await voice_client.post("/api/voice", data=form("04FF", big))
+    assert response.status == 413 and "zu groß" in (await response.json())["error"]
+    assert len(files(voice)) == 1  # the first message, no temp file left
+
+
+async def test_voice_refuses_a_too_large_content_length_before_reading(voice_client, voice_setup):
+    voice_setup[2].handle(TagOn("04FF"))
+    headers = {"Content-Type": "multipart/form-data; boundary=x", "Content-Length": str(2**26)}
+    response = await voice_client.post("/api/voice", data=b"", headers=headers, chunked=False)
+    assert response.status == 413
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        lambda: form("04FF", extra="x"),
+        lambda: FormData({"uid": "04FF"}, default_to_multipart=True),
+        lambda: form("not hex"),
+        lambda: form("04FF", name="x" * 61),
+    ],
+)
+async def test_voice_refuses_bad_forms(voice_client, voice_setup, body):
+    _, _, on_reader, voice, path = voice_setup
+    on_reader.handle(TagOn("04FF"))
+    assert (await voice_client.post("/api/voice", data=body())).status == 400
+    assert files(voice) == [] and path.read_text() == TAGS
+
+
+@pytest.mark.parametrize(
+    "request_kwargs",
+    [
+        {"json": {"uid": "04FF"}},
+        {"data": form("04FF"), "headers": {"Origin": "http://evil.example"}},
+        {"data": form("04FF"), "headers": {"Sec-Fetch-Site": "cross-site"}},
+    ],
+)
+async def test_voice_cross_site_uploads_are_refused(voice_client, voice_setup, request_kwargs):
+    _, _, on_reader, voice, path = voice_setup
+    on_reader.handle(TagOn("04FF"))
+    response = await voice_client.post("/api/voice", **request_kwargs)
+    assert response.status in (403, 415)
+    assert files(voice) == [] and path.read_text() == TAGS
+
+
+async def test_failed_tags_write_deletes_the_new_file(voice_client, voice_setup, monkeypatch):
+    _, store, on_reader, voice, path = voice_setup
+    on_reader.handle(TagOn("04FF"))
+
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(store, "link", fail)
+    response = await voice_client.post("/api/voice", data=form("04FF"))
+    assert response.status == 500
+    assert files(voice) == [] and path.read_text() == TAGS
+
+
+async def test_relinking_or_removing_a_voice_tag_deletes_its_file(voice_client, voice_setup):
+    _, store, on_reader, voice, _ = voice_setup
+    on_reader.handle(TagOn("04FF"))
+    await voice_client.post("/api/voice", data=form("04FF"))
+    await voice_client.post("/api/voice", data=form(RADIO_UID))  # refused: not on the box
+    assert len(files(voice)) == 1
+    assert (await post(voice_client, "/api/link", {"uid": "04FF"})).status == 200
+    assert store.get("04FF").type == "playlist" and files(voice) == []
+
+    await voice_client.post("/api/voice", data=form("04FF"))
+    assert len(files(voice)) == 1
+    assert (await post(voice_client, "/api/remove", {"uid": "04FF"})).status == 200
+    assert files(voice) == []
+
+
+def test_startup_deletes_orphans_and_leftover_uploads(tmp_path):
+    keep, orphan = "AAAAAAAAAAAAAAAAAAAAAA.webm", "BBBBBBBBBBBBBBBBBBBBBB.webm"
+    (tmp_path / "tags.yaml").write_text(
+        TAGS + f"  04FF:\n    type: voice\n    uri: builtin://track/{BASE}/voice/{keep}\n"
+        "    name: Gruß\n"
+    )
+    voice = VoiceFiles(tmp_path, BASE)
+    voice.directory.mkdir()
+    for name in (keep, orphan, ".upload-0.tmp"):
+        (voice.directory / name).write_bytes(WEBM)
+    app = create_app(lambda: 0.0, lambda: True, lambda: None)
+    add_link_page(
+        app, TagStore(tmp_path / "tags.yaml"), FakeMusic(), OnReader(), lambda: True, voice
+    )
+    assert files(voice) == [keep]
+
+
+def test_startup_keeps_every_file_while_tags_yaml_is_invalid(tmp_path):
+    (tmp_path / "tags.yaml").write_text("tags: [broken")
+    voice = VoiceFiles(tmp_path, BASE)
+    voice.directory.mkdir()
+    (voice.directory / "AAAAAAAAAAAAAAAAAAAAAA.webm").write_bytes(WEBM)
+    app = create_app(lambda: 0.0, lambda: True, lambda: None)
+    add_link_page(
+        app, TagStore(tmp_path / "tags.yaml"), FakeMusic(), OnReader(), lambda: True, voice
+    )
+    assert len(files(voice)) == 1
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/voice/tags.yaml",
+        "/voice/..%2Ftags.yaml",
+        "/voice/%2E%2E%2Ftags.yaml",
+        "/voice/../tags.yaml",
+        "/voice/BBBBBBBBBBBBBBBBBBBBBB.webm",  # well-formed, but no such file
+        "/voice/AAAAAAAAAAAAAAAAAAAAAA.webm.html",
+    ],
+)
+async def test_serving_refuses_bad_names(voice_client, voice_setup, url):
+    voice = voice_setup[3]
+    voice.directory.mkdir()
+    (voice.directory / "AAAAAAAAAAAAAAAAAAAAAA.webm").write_bytes(WEBM)
+    response = await voice_client.get(url)
+    assert response.status == 404
+    assert b"version" not in await response.read()
+
+
+def test_page_allows_audio_and_offers_voice():
+    assert "media-src 'self' blob:" in PAGE_HEADERS["Content-Security-Policy"]
+    for text in ["Sprachnachricht", "Aufnehmen", "Datei hochladen", "Nachricht ersetzen"]:
+        assert text in PAGE
+    assert 'accept="audio/*"' in PAGE and "isSecureContext" in PAGE

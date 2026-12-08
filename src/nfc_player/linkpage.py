@@ -4,6 +4,8 @@
 - `GET /api/state`: the tag on the reader, what would be linked, a raw view of the queue fields
   the rule reads (to check it against a running MA), and the linked tags.
 - `POST /api/link`, `/api/rename`, `/api/remove`: JSON in, JSON out.
+- `POST /api/voice`: a voice message (multipart) for a tag; `GET /voice/<file>` serves it to MA
+  and to the page's preview. Only with `VOICE_BASE_URL` set.
 
 No login and no playback control. The link is decided again on the server at submit time from
 the reader and the queue; the client only names the UID it saw, which must still be on the box.
@@ -18,17 +20,23 @@ from dataclasses import asdict
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
-from aiohttp import web
+from aiohttp import BodyPartReader, web
 
 from .detect import NOT_CONNECTED, Detection, Linkable, QueueSource, Refused, detect, read_queue
 from .music import NotConnectedError
 from .reader import Event, ReaderStatus, TagOff, TagOn
 from .tags import Tag, TagsError, TagStore, normalize_uid
+from .voice import MAX_BYTES, MEDIA_TYPES, NotAudio, TooLarge, Upload, VoiceFiles, file_of
 
 log = logging.getLogger(__name__)
 
 UID_PATTERN = re.compile(r"[0-9A-F]{2,32}")
 LABEL_MAX = 60
+VOICE_NAME = "Sprachnachricht"  # the message name when the form gives none
+FIELD_MAX = 1024  # bytes of a text field in the voice form
+VOICE_OFF = "Sprachnachrichten sind nicht eingerichtet (VOICE_BASE_URL fehlt)."
+TOO_LARGE = f"Die Datei ist zu groß (höchstens {MAX_BYTES // 2**20} MB)."
+VOICE_WRITE_FAILED = "Die Sprachnachricht konnte nicht gespeichert werden."
 
 
 class OnReader:
@@ -71,9 +79,12 @@ def add_link_page(
     music: LinkMusic,
     on_reader: OnReader,
     reader_present: Callable[[], bool],
+    voice: VoiceFiles | None = None,
 ) -> None:
+    """`voice=None` (or no base URL) leaves voice messages out; files already there are kept."""
     # One process, one loop: this lock is enough to serialize check-then-write.
     lock = asyncio.Lock()
+    voice_on = voice is not None and voice.enabled
 
     async def current() -> tuple[Any, Detection]:
         if not music.connected:
@@ -93,6 +104,7 @@ def add_link_page(
         tag = tags.get(uid) if uid else None
         body = {
             "ma_connected": music.connected,
+            "voice": voice_on,
             "reader_present": reader_present(),
             "on_reader": None if uid is None else {"uid": uid, "tag": _tag(tag)},
             "detection": _detection(detection),
@@ -113,6 +125,7 @@ def add_link_page(
             raise BadRequest(409, detection.reason)
         tag = tags.link(uid, detection.type, detection.uri, detection.name, label)
         log.info("linked tag %s to %s (%s)", uid, tag.name, tag.uri)
+        delete_orphans()  # it may have held a voice message
         return {"tag": _tag(tag), "warning": detection.warning}
 
     async def rename(_: web.Request, body: dict[str, Any]) -> dict[str, Any]:
@@ -131,26 +144,98 @@ def add_link_page(
         except KeyError:
             raise BadRequest(404, f"Figur {uid} ist nicht verknüpft.") from None
         log.info("removed tag %s", uid)
+        delete_orphans()
         return {"removed": uid}
+
+    def save_voice(fields: dict[str, str], upload: Upload) -> dict[str, Any]:
+        """Flow 1: the tag is on the box, whatever it was. Flow 2: it already is a voice tag."""
+        assert voice is not None
+        uid = _uid(fields)
+        name = _label(fields, required=False, key="name") or VOICE_NAME
+        label = _label(fields, required=False)
+        old = tags.read().get(uid)
+        if on_reader.uid != uid and (old is None or old.type != "voice"):
+            raise BadRequest(
+                409,
+                f"Figur {uid} liegt nicht (mehr) auf der Box. Lege sie auf, um ihr eine "
+                "Sprachnachricht zu geben.",
+            )
+        try:
+            file = upload.commit()
+        except OSError as err:
+            log.error("could not store a voice message: %s", err)
+            raise BadRequest(500, VOICE_WRITE_FAILED) from None
+        try:
+            tag = tags.link(uid, "voice", voice.uri(file), name, label)
+        except BaseException:
+            voice.delete(file)
+            raise
+        log.info("linked tag %s to voice message %s (%d bytes)", uid, file, upload.size)
+        delete_orphans()  # the message it replaces
+        return {"tag": _tag(tag)}
+
+    def delete_orphans(*, temp_files: bool = False) -> None:
+        if voice is None:
+            return
+        try:
+            uris = [tag.uri for tag in tags.read().values()]
+        except (TagsError, OSError, ValueError) as err:
+            log.warning("tags.yaml unreadable, keeping every voice file: %s", err)
+            return
+        voice.delete_orphans(uris, temp_files=temp_files)
+
+    async def upload_voice(request: web.Request) -> web.Response:
+        async def run() -> dict[str, Any]:
+            _check_same_origin(request, "multipart/form-data")
+            if not voice_on:
+                raise BadRequest(409, VOICE_OFF)
+            assert voice is not None
+            if (request.content_length or 0) > MAX_BYTES + 64 * FIELD_MAX:
+                raise BadRequest(413, TOO_LARGE)
+            fields, upload = await _read_voice_form(request, voice)
+            try:
+                async with lock:
+                    return save_voice(fields, upload)
+            finally:
+                upload.discard()  # nothing left after a commit
+
+        return await answer(run)
+
+    async def voice_file(request: web.Request) -> web.StreamResponse:
+        path = voice.path(request.match_info["file"]) if voice is not None else None
+        if path is None:
+            raise web.HTTPNotFound()
+        headers = {
+            "Content-Type": MEDIA_TYPES[path.suffix[1:]],
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "public, max-age=31536000, immutable",  # a new message, a new name
+        }
+        return web.FileResponse(path, headers=headers)
+
+    async def answer(run: Callable[[], Awaitable[dict[str, Any]]]) -> web.Response:
+        try:
+            result = await run()
+        except BadRequest as err:
+            return web.json_response({"error": str(err)}, status=err.status)
+        except TagsError as err:
+            message = f"tags.yaml ist ungültig. Korrigiere oder lösche die Datei zuerst: {err}"
+            return web.json_response({"error": message}, status=409)
+        except OSError as err:
+            log.error("could not write tags.yaml: %s", err)
+            return web.json_response(
+                {"error": "tags.yaml konnte nicht geschrieben werden."}, status=500
+            )
+        return web.json_response(scrub(result))
 
     def post(handler: Handler) -> Callable[[web.Request], Awaitable[web.Response]]:
         async def wrapped(request: web.Request) -> web.Response:
-            try:
-                _check_same_origin(request)
+            async def run() -> dict[str, Any]:
+                _check_same_origin(request, "application/json")
                 body = await _json_body(request)
                 async with lock:
-                    result = await handler(request, body)
-            except BadRequest as err:
-                return web.json_response({"error": str(err)}, status=err.status)
-            except TagsError as err:
-                message = f"tags.yaml ist ungültig. Korrigiere oder lösche die Datei zuerst: {err}"
-                return web.json_response({"error": message}, status=409)
-            except OSError as err:
-                log.error("could not write tags.yaml: %s", err)
-                return web.json_response(
-                    {"error": "tags.yaml konnte nicht geschrieben werden."}, status=500
-                )
-            return web.json_response(scrub(result))
+                    return await handler(request, body)
+
+            return await answer(run)
 
         return wrapped
 
@@ -159,18 +244,23 @@ def add_link_page(
     app.router.add_post("/api/link", post(link))
     app.router.add_post("/api/rename", post(rename))
     app.router.add_post("/api/remove", post(remove))
+    app.router.add_post("/api/voice", upload_voice)
+    app.router.add_get("/voice/{file}", voice_file)
+    delete_orphans(temp_files=True)  # leftovers of a crash or a hand edit
 
 
-def _check_same_origin(request: web.Request) -> None:
+def _check_same_origin(request: web.Request, content_type: str) -> None:
     """CSRF hygiene for a page without login on the LAN.
 
     A cross-site form can only send form or text bodies; `application/json` needs a CORS
     preflight, which this server never answers. On top, browsers that send `Sec-Fetch-Site` or
     `Origin` must say same-origin. Non-browser clients (curl) send neither and are allowed:
     anyone on the LAN can reach the port anyway, so a token would protect nothing more.
+    The voice upload is multipart, which a cross-site form can send: there only the two headers
+    protect, and every current browser sends them on a cross-site POST.
     """
-    if request.content_type != "application/json":
-        raise BadRequest(415, "Bitte JSON senden (Content-Type: application/json).")
+    if request.content_type != content_type:
+        raise BadRequest(415, f"Bitte {content_type} senden (Content-Type).")
     site = request.headers.get("Sec-Fetch-Site")
     if site is not None and site not in ("same-origin", "none"):
         raise BadRequest(403, "Anfrage von einer fremden Seite abgelehnt.")
@@ -189,6 +279,63 @@ async def _json_body(request: web.Request) -> dict[str, Any]:
     return body
 
 
+async def _read_voice_form(
+    request: web.Request, voice: VoiceFiles
+) -> tuple[dict[str, str], Upload]:
+    """The text fields and the file, streamed to a temp file and cut off at MAX_BYTES.
+
+    Read part by part from the stream: aiohttp's `client_max_size` applies only to bodies read
+    whole (`read()`, `json()`, `post()`), so it keeps guarding the JSON endpoints.
+    """
+    try:
+        return await _read_parts(request, voice)
+    except TooLarge:
+        raise BadRequest(413, TOO_LARGE) from None
+    except NotAudio:
+        message = "Das ist keine Audiodatei (erkannt werden Ogg, WebM, M4A, MP3, WAV, FLAC)."
+        raise BadRequest(400, message) from None
+    except ValueError:  # a broken multipart body, or a text field that is not UTF-8
+        raise BadRequest(400, "Das Formular ist ungültig.") from None
+    except OSError as err:
+        log.error("could not store a voice message: %s", err)
+        raise BadRequest(500, VOICE_WRITE_FAILED) from None
+
+
+async def _read_parts(request: web.Request, voice: VoiceFiles) -> tuple[dict[str, str], Upload]:
+    fields: dict[str, str] = {}
+    upload: Upload | None = None
+    try:
+        reader = await request.multipart()
+        while (part := await reader.next()) is not None:
+            if not isinstance(part, BodyPartReader):
+                raise BadRequest(400, "Verschachtelte Formulare werden nicht angenommen.")
+            if part.name == "file" and upload is None:
+                upload = voice.upload()
+                while chunk := await part.read_chunk():
+                    upload.write(chunk)
+                await asyncio.to_thread(upload.finish)
+            elif part.name in ("uid", "name", "label") and part.name not in fields:
+                fields[part.name] = await _field(part)
+            else:
+                raise BadRequest(400, f"Unerwartetes Feld {part.name!r} im Formular.")
+        if upload is None:
+            raise BadRequest(400, "Die Datei fehlt.")
+    except BaseException:
+        if upload is not None:
+            upload.discard()
+        raise
+    return fields, upload
+
+
+async def _field(part: BodyPartReader) -> str:
+    data = b""
+    while chunk := await part.read_chunk(FIELD_MAX):
+        data += chunk
+        if len(data) > FIELD_MAX:
+            raise BadRequest(400, f"Das Feld {part.name!r} ist zu lang.")
+    return data.decode("utf-8")
+
+
 def _uid(body: dict[str, Any]) -> str:
     raw = body.get("uid")
     uid = normalize_uid(raw) if isinstance(raw, str) else ""
@@ -197,9 +344,9 @@ def _uid(body: dict[str, Any]) -> str:
     return uid
 
 
-def _label(body: dict[str, Any], *, required: bool) -> str | None:
+def _label(body: dict[str, Any], *, required: bool, key: str = "label") -> str | None:
     """The stripped label; "" removes it, None (absent, link only) keeps the old one."""
-    raw = body.get("label")
+    raw = body.get(key)
     if raw is None and not required:
         return None
     if not isinstance(raw, str):
@@ -213,7 +360,13 @@ def _label(body: dict[str, Any], *, required: bool) -> str | None:
 
 
 def _tag(tag: Tag | None) -> dict[str, Any] | None:
-    return None if tag is None else asdict(tag)
+    """A tag for the page; a voice tag also has its file for the preview, relative to the page."""
+    if tag is None:
+        return None
+    body = asdict(tag)
+    if tag.type == "voice" and (name := file_of(tag.uri)):
+        body["voice_file"] = f"voice/{name}"
+    return body
 
 
 def _detection(detection: Detection) -> dict[str, Any]:
@@ -245,9 +398,11 @@ PAGE_HEADERS = {
     **NO_STORE,
     "X-Content-Type-Options": "nosniff",
     # Everything is inline and rendered with textContent; no framing (clickjacking), no forms.
+    # Audio: the stored messages (/voice/) and the preview of a new one (blob:).
     "Content-Security-Policy": (
         "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        "connect-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; "
+        "form-action 'none'"
     ),
 }
 
@@ -257,6 +412,7 @@ TYPE_NAMES = {
     "track": "Titel",
     "audiobook": "Hörbuch",
     "radio": "Radiosender",
+    "voice": "Sprachnachricht",
 }
 
 # User-facing texts are German; code, API and JSON keys stay English ("tag" = "Figur").
@@ -321,7 +477,11 @@ color:var(--muted);white-space:nowrap}
 padding:10px 0;border-top:1px solid var(--line)}
 .list li:first-child{border-top:0;padding-top:0}
 .list .info{flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
-.row{display:flex;gap:6px;margin-left:auto}
+.row{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;margin-left:auto}
+audio{display:block;width:100%;margin-top:8px}
+audio[hidden]{display:none}
+#boxAudio{margin-top:12px}
+#voice{width:100%;margin-top:8px}
 .tech{padding:0 14px}
 .tech[open]{padding-bottom:14px}
 .tech h3{font-size:14px;margin:12px 0 4px}
@@ -340,6 +500,11 @@ dialog input{margin-bottom:8px}
 dialog .note:empty{display:none}
 dialog .actions{display:flex;gap:8px;margin:12px 0 0}
 dialog .actions button{flex:1}
+dialog .pick{display:flex;gap:8px;margin:0 0 12px}
+dialog .pick button{flex:1}
+dialog .audiobox{margin:0 0 12px}
+dialog .audiobox p{margin:0}
+#recTime:empty{display:none}
 </style>
 </head>
 <body>
@@ -359,6 +524,8 @@ dialog .actions button{flex:1}
       <input id="label" maxlength="LABEL_MAX" autocomplete="off" enterkeyhint="go"
         aria-label="Name der Figur (optional)" placeholder="Name der Figur, z. B. „Rentier“">
     </div>
+    <audio id="boxAudio" controls preload="none" aria-label="Nachricht der Figur anhören" hidden>
+    </audio>
   </div>
   <div class="panel" role="group" aria-labelledby="playLbl">
     <h2 class="lbl" id="playLbl">Music Assistant spielt</h2>
@@ -367,6 +534,7 @@ dialog .actions button{flex:1}
   <div class="actions">
     <div id="notes" role="status"></div>
     <button type="button" class="primary" id="link" disabled>Erst eine Figur auflegen</button>
+    <button type="button" id="voice" hidden>Sprachnachricht</button>
   </div>
 </section>
 <section class="figures" aria-labelledby="tagsHeading">
@@ -407,8 +575,39 @@ dialog .actions button{flex:1}
     <button type="button" class="danger" id="removeConfirm">Entfernen</button>
   </div>
 </dialog>
+<dialog id="voiceDialog" aria-labelledby="voiceTitle" aria-describedby="voiceFor">
+  <form id="voiceForm" novalidate>
+    <h2 id="voiceTitle">Sprachnachricht</h2>
+    <p id="voiceFor"></p>
+    <div class="note warn" id="voiceReplace"></div>
+    <div class="audiobox" id="voiceCurrentBox" hidden>
+      <p class="muted">Aktuelle Nachricht</p>
+      <audio id="voiceCurrent" controls preload="none" aria-label="Aktuelle Nachricht"></audio>
+    </div>
+    <div class="pick">
+      <button type="button" id="recButton">Aufnehmen</button>
+      <button type="button" id="fileButton">Datei hochladen</button>
+    </div>
+    <input type="file" id="voiceFile" accept="audio/*" hidden>
+    <p class="muted" id="recHint" hidden></p>
+    <p class="muted" id="recTime"></p>
+    <div class="audiobox" id="voicePreviewBox" hidden>
+      <p class="muted">Das wird gespeichert:</p>
+      <audio id="voicePreview" controls aria-label="Neue Nachricht anhören"></audio>
+    </div>
+    <label for="voiceName">Name der Nachricht</label>
+    <input id="voiceName" maxlength="LABEL_MAX" autocomplete="off" enterkeyhint="done"
+      placeholder="Sprachnachricht">
+    <div class="note" id="voiceError" role="alert"></div>
+    <div class="actions">
+      <button type="button" class="cancel">Abbrechen</button>
+      <button type="submit" class="primary">Speichern</button>
+    </div>
+  </form>
+</dialog>
 <script>
 const TYPES = TYPE_NAMES_JSON;
+const MAX_BYTES = VOICE_MAX_BYTES;
 const $ = id => document.getElementById(id);
 const NO_ANSWER = 'Die Box antwortet nicht.';
 let state = null, busy = false;
@@ -443,15 +642,27 @@ function update(node, data, build) {
   node.replaceChildren(...build());
 }
 
-async function post(path, body) {
+async function send(path, init) {
   let r;
   try {
-    r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'},
-                           body: JSON.stringify(body)});
+    r = await fetch(path, {method: 'POST', ...init});
   } catch (e) { throw new Error(NO_ANSWER); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || 'Fehler ' + r.status + '.');
   return j;
+}
+function post(path, body) {
+  return send(path, {headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+}
+// Set an <audio> source only when it changed: a poll must not restart what is playing.
+function setAudio(audio, src) {
+  audio.hidden = !src;
+  if (src && audio.getAttribute('src') !== src) audio.setAttribute('src', src);
+  if (!src && audio.hasAttribute('src')) {
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+  }
 }
 
 function render() {
@@ -481,6 +692,7 @@ function renderBox(on, tag) {
     : tag ? 'spielt ' + tag.name + ' (' + typeName(tag.type) + ')' : 'Noch nicht verknüpft';
   $('boxRename').hidden = !tag;
   $('nameField').hidden = !on || !!tag;
+  setAudio($('boxAudio'), tag && tag.voice_file);
 }
 
 function renderPlaying(s, d) {
@@ -533,14 +745,42 @@ function renderActions(on, tag, d) {
   button.hidden = label === null;
   if (label !== null) button.textContent = label;
   button.disabled = busy || !enabled;
+  const voice = $('voice');
+  voice.hidden = !state.voice || !on;
+  voice.textContent = tag && tag.type === 'voice' ? 'Nachricht ersetzen'
+    : 'Sprachnachricht aufnehmen oder hochladen';
+  voice.disabled = busy;
 }
 
 function renderTags(tags, onUid) {
-  update($('tags'), [tags, onUid], () => tags.map(tag => {
+  // Players are moved into the new list, not rebuilt: one playing keeps playing.
+  const players = new Map([...$('tags').querySelectorAll('audio')].map(
+    a => [a.getAttribute('src'), a]));
+  update($('tags'), [tags, onUid, state.voice], () => tags.map(tag => {
     const li = el('li'), info = el('div', undefined, 'info');
     info.append(el('b', title(tag)));
     if (tag.uid === onUid) info.append(' ', el('span', 'liegt auf', 'onmark'));
     info.append(el('div', typeName(tag.type) + ' · ' + tag.name, 'muted'));
+    if (tag.voice_file) {
+      let audio = players.get(tag.voice_file);
+      if (!audio) {
+        audio = el('audio');
+        audio.controls = true;
+        audio.preload = 'none';
+        audio.setAttribute('src', tag.voice_file);
+      }
+      audio.setAttribute('aria-label', 'Nachricht von „' + title(tag) + '“ anhören');
+      info.append(audio);
+    }
+    const buttons = [];
+    if (state.voice && tag.type === 'voice') {
+      const replace = el('button', 'Nachricht ersetzen');
+      replace.type = 'button';
+      replace.dataset.uid = tag.uid;
+      replace.dataset.action = 'voice';
+      replace.onclick = () => openVoice(tag.uid, tag, replace);
+      buttons.push(replace);
+    }
     const rename = el('button', 'Umbenennen'), remove = el('button', 'Entfernen');
     rename.type = remove.type = 'button';
     rename.dataset.uid = remove.dataset.uid = tag.uid;
@@ -549,7 +789,7 @@ function renderTags(tags, onUid) {
     rename.onclick = () => openRename(tag, rename);
     remove.onclick = () => openRemove(tag, remove);
     const row = el('div', undefined, 'row');
-    row.append(rename, remove);
+    row.append(...buttons, rename, remove);
     li.append(info, row);
     return li;
   }));
@@ -583,6 +823,10 @@ $('boxRename').onclick = () => {
   const on = state && state.on_reader;
   if (on && on.tag) openRename(on.tag, $('boxRename'));
 };
+$('voice').onclick = () => {
+  const on = state && state.on_reader;
+  if (on && state.voice) openVoice(on.uid, on.tag, $('voice'));
+};
 
 async function submitDialog(dialog, errorId, path, body) {
   const buttons = dialog.querySelectorAll('button');
@@ -610,10 +854,195 @@ $('renameForm').addEventListener('submit', ev => {
   }
   submitDialog(renameDialog, 'renameError', 'api/rename', {uid: dialogFor.uid, label});
 });
+// Voice message dialog: record (secure context only) or pick a file, listen, save.
+const voiceDialog = $('voiceDialog');
+const CAN_RECORD = window.isSecureContext && 'MediaRecorder' in window
+  && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+const RECORD_TYPES = ['audio/webm;codecs=opus', 'audio/mp4'];
+const RECORD_MAX_SECONDS = 600;  // a forgotten recording stops itself
+// The message to save {blob, filename}, its preview URL, the running recording.
+let pending = null, previewUrl = null, recording = null;
+
+$('recButton').hidden = !CAN_RECORD;
+$('recHint').hidden = CAN_RECORD;
+$('recHint').textContent = !window.isSecureContext
+  ? 'Aufnehmen geht nur, wenn die Seite über ihre HTTPS-Adresse geöffnet ist. Hochladen geht immer.'
+  : 'Dieser Browser kann hier nicht aufnehmen. Hochladen geht immer.';
+
+function clock(seconds) {
+  const s = Math.floor(seconds);
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+
+function setPending(blob, filename) {
+  const preview = $('voicePreview');
+  if (previewUrl) {
+    preview.pause();
+    preview.removeAttribute('src');
+    preview.load();
+    URL.revokeObjectURL(previewUrl);
+    previewUrl = null;
+  }
+  pending = blob ? {blob, filename} : null;
+  $('voicePreviewBox').hidden = !blob;
+  if (blob) {
+    previewUrl = URL.createObjectURL(blob);
+    preview.src = previewUrl;
+  }
+}
+
+function openVoice(uid, tag, opener) {
+  // A new figure takes the name typed on the page with its first message.
+  const label = !tag ? $('label').value.trim() : '';
+  dialogFor = {uid, action: 'voice', opener, label};
+  const isVoice = tag && tag.type === 'voice';
+  $('voiceTitle').textContent = isVoice ? 'Nachricht ersetzen' : 'Sprachnachricht';
+  $('voiceFor').textContent = 'Für ' + (tag ? '„' + title(tag) + '“' : label ? '„' + label + '“'
+    : 'die neue Figur') + '. Die Box spielt die Nachricht, wenn die Figur aufliegt.';
+  const replace = $('voiceReplace');
+  replace.replaceChildren();
+  if (tag && !isVoice) {
+    replace.append('Ersetzt die bisherige Verknüpfung: ', el('span', tag.name, 'strike'),
+      ' → Sprachnachricht');
+  }
+  $('voiceCurrentBox').hidden = !isVoice;
+  setAudio($('voiceCurrent'), isVoice ? tag.voice_file : null);
+  $('voiceName').value = '';
+  $('recTime').textContent = '';
+  show('voiceError', '');
+  setPending(null);
+  voiceDialog.showModal();
+  ($('recButton').hidden ? $('fileButton') : $('recButton')).focus();
+}
+
+function recordingDone(rec) {
+  rec.stream.getTracks().forEach(t => t.stop());  // the browser's mic indicator goes off
+  clearInterval(rec.timer);
+  if (recording === rec) recording = null;
+  $('recButton').textContent = 'Aufnehmen';
+  $('fileButton').disabled = false;
+}
+
+$('recButton').onclick = async () => {
+  if (recording) {
+    recording.recorder.stop();
+    return;
+  }
+  show('voiceError', '');
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio: true});
+  } catch (e) {
+    show('voiceError', e.name === 'NotAllowedError'
+      ? 'Kein Zugriff auf das Mikrofon. Erlaube es in den Einstellungen des Browsers.'
+      : 'Das Mikrofon lässt sich nicht öffnen.', 'bad');
+    return;
+  }
+  const type = RECORD_TYPES.find(t => MediaRecorder.isTypeSupported(t));
+  let recorder;
+  try {
+    recorder = new MediaRecorder(stream, type ? {mimeType: type} : undefined);
+  } catch (e) {
+    recorder = null;
+  }
+  if (!recorder || !voiceDialog.open) {  // or closed while the browser asked for the mic
+    stream.getTracks().forEach(t => t.stop());
+    if (!recorder) show('voiceError', 'Dieser Browser kann hier nicht aufnehmen.', 'bad');
+    return;
+  }
+  const rec = {recorder, stream, chunks: [], started: Date.now(), discard: false, timer: null};
+  recorder.ondataavailable = ev => { if (ev.data.size) rec.chunks.push(ev.data); };
+  recorder.onstop = () => {
+    recordingDone(rec);
+    if (rec.discard) return;
+    const blob = new Blob(rec.chunks, {type: recorder.mimeType || type || 'audio/webm'});
+    if (!blob.size) {
+      show('voiceError', 'Die Aufnahme ist leer. Versuche es noch einmal.', 'bad');
+      return;
+    }
+    const ext = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
+    setPending(blob, 'aufnahme.' + ext);
+    $('recTime').textContent = 'Aufnahme, ' + clock((Date.now() - rec.started) / 1000)
+      + '. Hör sie dir an, dann Speichern.';
+  };
+  recorder.onerror = () => {
+    rec.discard = true;
+    show('voiceError', 'Die Aufnahme ist abgebrochen.', 'bad');
+  };
+  setPending(null);
+  recording = rec;
+  recorder.start();
+  $('recButton').textContent = 'Stopp';
+  $('fileButton').disabled = true;
+  const tick = () => {
+    const seconds = (Date.now() - rec.started) / 1000;
+    $('recTime').textContent = 'Aufnahme läuft: ' + clock(seconds);
+    if (seconds >= RECORD_MAX_SECONDS && recorder.state === 'recording') recorder.stop();
+  };
+  tick();
+  rec.timer = setInterval(tick, 500);
+};
+
+$('fileButton').onclick = () => $('voiceFile').click();
+$('voiceFile').onchange = () => {
+  const file = $('voiceFile').files[0];
+  $('voiceFile').value = '';  // the same file picked again fires change again
+  if (!file) return;
+  show('voiceError', '');
+  if (file.size > MAX_BYTES) {
+    setPending(null);
+    show('voiceError', 'Die Datei ist zu groß (höchstens ' + Math.round(MAX_BYTES / 1048576)
+      + ' MB).', 'bad');
+    return;
+  }
+  setPending(file, file.name);
+  $('recTime').textContent = 'Datei: ' + file.name;
+};
+
+$('voiceForm').addEventListener('submit', async ev => {
+  ev.preventDefault();  // never a real form submission (form-action 'none')
+  if (!dialogFor || recording) return;
+  if (!pending) {
+    show('voiceError', 'Nimm erst eine Nachricht auf oder wähle eine Datei.', 'bad');
+    return;
+  }
+  const body = new FormData(), name = $('voiceName').value.trim();
+  body.append('uid', dialogFor.uid);
+  if (name) body.append('name', name);
+  if (dialogFor.label) body.append('label', dialogFor.label);
+  body.append('file', pending.blob, pending.filename);  // last: the server streams it
+  const buttons = voiceDialog.querySelectorAll('button');
+  buttons.forEach(b => { b.disabled = true; });
+  show('voiceError', 'Wird hochgeladen …');
+  try {
+    const r = await send('api/voice', {body});
+    const s = state, d = s && s.detection;
+    result = {uid: s && s.on_reader ? s.on_reader.uid : null, uri: d && d.linkable ? d.uri : null,
+              cls: 'ok', text: '✓ Gespeichert: ' + title(r.tag) + ' spielt jetzt die Nachricht „'
+                + r.tag.name + '“.'};
+    if (dialogFor.label) $('label').value = '';
+    voiceDialog.close();
+  } catch (e) {
+    show('voiceError', e.message, 'bad');
+  } finally {
+    buttons.forEach(b => { b.disabled = false; });
+  }
+  if (voiceDialog.open) $('voiceName').focus();
+});
+
+voiceDialog.addEventListener('close', () => {
+  if (recording) {
+    recording.discard = true;
+    recording.recorder.stop();  // onstop releases the mic
+  }
+  setPending(null);
+  $('voiceCurrent').pause();
+});
+
 $('removeConfirm').onclick = () => {
   if (dialogFor) submitDialog(removeDialog, 'removeError', 'api/remove', {uid: dialogFor.uid});
 };
-for (const dialog of [renameDialog, removeDialog]) {
+for (const dialog of [renameDialog, removeDialog, voiceDialog]) {
   dialog.querySelector('.cancel').onclick = () => dialog.close();
   // Esc closes the dialog natively (cancel event); both ways end here.
   dialog.addEventListener('close', async () => {
@@ -674,3 +1103,4 @@ async function refresh() {
 </body>
 </html>
 """.replace("TYPE_NAMES_JSON", json.dumps(TYPE_NAMES)).replace("LABEL_MAX", str(LABEL_MAX))
+PAGE = PAGE.replace("VOICE_MAX_BYTES", str(MAX_BYTES))
