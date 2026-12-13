@@ -1,7 +1,7 @@
 """GET /health: 200 while the loop answers and MA is connected or down < 2 min, else 503.
 
-A missing reader or an expiring token shows in the JSON, not in the status code: neither is a
-container failure (README.md#health).
+A missing reader or buttons and an expiring token show in the JSON, not in the status code: none
+is a container failure (README.md#health).
 """
 
 import base64
@@ -64,13 +64,14 @@ def create_app(
     ma_down_for: Callable[[], float],
     reader_present: Callable[[], bool],
     token_days_left: Callable[[], int | None],
+    buttons_present: Callable[[], bool | None] = lambda: None,
 ) -> web.Application:
     async def health(_: web.Request) -> web.Response:
         down_for = ma_down_for()
         body = {
             "ma": down_for == 0.0,
             "reader": reader_present(),
-            "buttons": None,  # no buttons yet (issue #7)
+            "buttons": buttons_present(),  # None: no buttons configured
             "token_days_left": token_days_left(),
         }
         status = 200 if down_for < MA_GRACE_SECONDS else 503

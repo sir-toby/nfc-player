@@ -70,3 +70,34 @@ def test_voice_base_url_is_optional_and_loses_its_trailing_slash():
 def test_bad_voice_base_url_is_a_config_error(value):
     with pytest.raises(ConfigError, match="VOICE_BASE_URL"):
         load_settings(REQUIRED | {"VOICE_BASE_URL": value})
+
+
+def test_buttons_are_off_by_default_with_the_encoders_codes():
+    settings = load_settings(REQUIRED)
+    assert settings.buttons is None
+    assert settings.button_codes == {288: "prev", 289: "next", 290: "vol_down", 291: "vol_up"}
+
+
+def test_buttons_from_env():
+    path = "/dev/input/by-id/usb-Encoder-event-joystick"
+    env = REQUIRED | {
+        "NFC_PLAYER_BUTTONS": f" {path} ",
+        "BUTTON_VOL_UP": "288",
+        "BUTTON_PREV": "291",
+        "BUTTON_NEXT": " 300 ",
+    }
+    settings = load_settings(env)
+    assert settings.buttons == path
+    assert settings.button_codes == {291: "prev", 300: "next", 290: "vol_down", 288: "vol_up"}
+
+
+@pytest.mark.parametrize("value", ["BTN_TOP", "28.5", "0", "-1", "768"])
+def test_bad_button_code_is_a_config_error(value):
+    with pytest.raises(ConfigError, match="BUTTON_NEXT"):
+        load_settings(REQUIRED | {"BUTTON_NEXT": value})
+
+
+def test_two_buttons_on_one_code_is_a_config_error():
+    # BUTTON_VOL_UP keeps its default 291.
+    with pytest.raises(ConfigError, match="BUTTON_VOL_UP and BUTTON_NEXT are both 291"):
+        load_settings(REQUIRED | {"BUTTON_NEXT": "291"})

@@ -14,7 +14,13 @@ from typing import Any
 
 from aiohttp import ClientSession
 from music_assistant_client import MusicAssistantClient
-from music_assistant_models.enums import EventType, PlaybackState, QueueOption, RepeatMode
+from music_assistant_models.enums import (
+    EventType,
+    MediaType,
+    PlaybackState,
+    QueueOption,
+    RepeatMode,
+)
 from music_assistant_models.errors import AuthenticationFailed
 
 from .state import Position
@@ -26,6 +32,8 @@ BACKOFF_MAX = 30.0
 # `autoplay` replaced `dont_stop_the_music` in schema 101; `play_media(start_position)` is 102.
 AUTOPLAY_SCHEMA = 101
 START_POSITION_SCHEMA = 102
+# Previous after this many seconds of a track goes back to its start, not to the track before.
+RESTART_AFTER_SECONDS = 5.0
 
 
 class NotConnectedError(Exception):
@@ -142,6 +150,38 @@ class MusicAssistant:
     async def stop(self) -> None:
         client = self._require_client()
         await client.player_queues.stop(self.player_id)
+
+    async def volume_step(self, up: bool) -> None:
+        """One volume step on the player (`players/cmd/volume_up|down`), playing or not."""
+        players = self._require_client().players
+        await (players.volume_up if up else players.volume_down)(self.player_id)
+
+    async def skip(self, forward: bool) -> None:
+        """Next or previous track, by the rules in `skip_index`; only while a track plays.
+
+        Radio is live, and audiobook or podcast chapters are a separate thing (issue #8): for
+        those, and with nothing playing (paused, ended, empty), the press is ignored. Whether a
+        tag or the MA app started it does not matter: the queue's current item decides.
+        A jump to an index, not MA's own next/previous: those only wrap with repeat on.
+        """
+        client = self._require_client()
+        queue = client.player_queues.get(self.player_id)
+        direction = "next" if forward else "previous"
+        if queue is None or queue.state != PlaybackState.PLAYING or not queue.items:
+            log.info("%s: nothing playing, ignored", direction)
+            return
+        item = queue.current_item
+        kind = MediaType.UNKNOWN if item is None else item.media_type
+        if kind != MediaType.TRACK:
+            log.info("%s: %s plays, not a track, ignored", direction, kind.value)
+            return
+        position = self._position(queue)
+        if position is None:
+            log.info("%s: no current item, ignored", direction)
+            return
+        index = skip_index(position, queue.items, forward)
+        log.info("%s: item %d -> %d", direction, position.index, index)
+        await client.player_queues.play_index(self.player_id, index, seek_position=0)
 
     def playing(self, uri: str) -> bool:
         """Whether the queue is playing `uri` right now, e.g. still from before a restart."""
@@ -265,6 +305,20 @@ class MusicAssistant:
             with contextlib.suppress(Exception):
                 await client.disconnect()
         return got_connected
+
+
+def skip_index(position: Position, items: int, forward: bool) -> int:
+    """The queue index next/previous jumps to, from the current position in `items` items.
+
+    Next on the last item wraps to the first. Previous after `RESTART_AFTER_SECONDS` restarts
+    the current item; earlier it goes one back, except on the first item, which restarts too
+    (no wrap backwards: a press at the start of a playlist must not jump to its end).
+    """
+    if forward:
+        return (position.index + 1) % items
+    if position.elapsed > RESTART_AFTER_SECONDS or position.index == 0:
+        return position.index
+    return position.index - 1
 
 
 def _schema(client: Any) -> int:

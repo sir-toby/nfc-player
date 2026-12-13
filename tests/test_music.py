@@ -4,11 +4,11 @@ from types import SimpleNamespace
 import pytest
 from music_assistant_models.enums import EventType, MediaType, PlaybackState, RepeatMode
 from music_assistant_models.errors import AuthenticationFailed
-from music_assistant_models.media_items import ItemMapping, Track
+from music_assistant_models.media_items import Audiobook, ItemMapping, Radio, Track
 from music_assistant_models.player_queue import PlayerQueue
 from music_assistant_models.queue_item import QueueItem, QueueItemOrigin
 
-from nfc_player.music import MusicAssistant, NotConnectedError, QueueChanged
+from nfc_player.music import MusicAssistant, NotConnectedError, QueueChanged, skip_index
 from nfc_player.state import Position
 
 
@@ -35,7 +35,11 @@ class FakeClient:
         self.closed = asyncio.Event()
         self.disconnected = False
         self.calls: list[tuple] = []
-        self.players = SimpleNamespace(get=lambda pid: object() if pid in players else None)
+        self.players = SimpleNamespace(
+            get=lambda pid: object() if pid in players else None,
+            volume_up=self._player_command("volume_up"),
+            volume_down=self._player_command("volume_down"),
+        )
         self.queues: dict[str, PlayerQueue] = {}
         self.player_queues = SimpleNamespace(
             play_media=self._play_media,
@@ -63,6 +67,12 @@ class FakeClient:
     def _record(self, name):
         async def command(queue_id, value):
             self.calls.append((name, queue_id, getattr(value, "value", value)))
+
+        return command
+
+    def _player_command(self, name):
+        async def command(player_id):
+            self.calls.append((name, player_id))
 
         return command
 
@@ -390,3 +400,105 @@ def test_playing_means_playing_the_tags_content(state, uri, expected):
     if state is not None:
         client.queues["pi4"] = state
     assert connected_ma(client).playing(uri) is expected
+
+
+# Buttons (#7): volume and next/previous
+
+
+@pytest.mark.parametrize(("up", "command"), [(True, "volume_up"), (False, "volume_down")])
+async def test_volume_step_works_with_nothing_playing(up, command):
+    client = FakeClient()  # no queue at all
+    await connected_ma(client).volume_step(up)
+    assert client.calls == [(command, "pi4")]
+
+
+@pytest.mark.parametrize(
+    ("index", "elapsed", "forward", "expected"),
+    [
+        (3, 60.0, True, 4),
+        (11, 10.0, True, 0),  # next on the last item wraps to the first
+        (3, 5.1, False, 3),  # previous after more than 5 s: start of the current item
+        (3, 5.0, False, 2),  # up to 5 s: the item before
+        (3, 0.0, False, 2),
+        (0, 2.0, False, 0),  # first item, early: restarts, no wrap to the end
+        (0, 30.0, False, 0),
+        (0, 0.0, True, 1),
+    ],
+)
+def test_skip_index(index, elapsed, forward, expected):
+    assert skip_index(Position(index, elapsed), 12, forward) == expected
+
+
+def test_next_on_a_single_track_restarts_it():
+    assert skip_index(Position(0, 40.0), 1, True) == 0
+
+
+def playing_item(media_item=None, duration=200) -> QueueItem:
+    media_item = media_item or Track(
+        item_id="5", provider="library", name="Lied", provider_mappings=set()
+    )
+    return QueueItem(
+        queue_id="pi4", queue_item_id="q3", name="x", duration=duration, media_item=media_item
+    )
+
+
+@pytest.mark.parametrize(
+    ("forward", "elapsed", "expected"),
+    [(True, 60.0, 4), (False, 60.0, 3), (False, 1.0, 2)],
+)
+async def test_skip_jumps_to_the_index_at_second_zero(forward, elapsed, expected):
+    client = FakeClient()
+    client.queues["pi4"] = queue(
+        state=PlaybackState.PLAYING, elapsed_time=elapsed, current_item=playing_item()
+    )
+    await connected_ma(client).skip(forward)
+    assert client.calls == [("play_index", "pi4", expected, 0)]
+
+
+async def test_previous_counts_the_time_since_the_last_update():
+    # The cache says 3 s, but 4 s have passed since: 7 s into the track, so it restarts.
+    client = FakeClient()
+    client.queues["pi4"] = queue(
+        state=PlaybackState.PLAYING, elapsed_time=3.0, current_item=playing_item()
+    )
+    await connected_ma(client, WALL + 4).skip(False)
+    assert client.calls == [("play_index", "pi4", 3, 0)]
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        None,  # no queue
+        queue(state=PlaybackState.PAUSED, current_item=playing_item()),
+        queue(state=PlaybackState.IDLE, ended=True, current_item=playing_item()),
+        queue(state=PlaybackState.PLAYING, items=0, current_index=None, current_item=None),
+        queue(
+            state=PlaybackState.PLAYING,
+            current_item=playing_item(
+                Radio(item_id="1", provider="library", name="R", provider_mappings=set()), None
+            ),
+        ),
+        queue(
+            state=PlaybackState.PLAYING,
+            current_item=playing_item(
+                Audiobook(item_id="7", provider="abs", name="B", provider_mappings=set())
+            ),
+        ),
+    ],
+    ids=["no-queue", "paused", "ended", "empty", "radio", "audiobook"],
+)
+@pytest.mark.parametrize("forward", [True, False])
+async def test_skip_is_ignored_unless_a_track_plays(state, forward):
+    client = FakeClient()
+    if state is not None:
+        client.queues["pi4"] = state
+    await connected_ma(client).skip(forward)
+    assert client.calls == []
+
+
+async def test_buttons_without_connection_raise():
+    ma = MusicAssistant("ws://ma/ws", "token", "pi4", client_factory=lambda *a: FakeClient())
+    with pytest.raises(NotConnectedError):
+        await ma.volume_step(True)
+    with pytest.raises(NotConnectedError):
+        await ma.skip(True)

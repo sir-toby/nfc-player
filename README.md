@@ -4,7 +4,7 @@ A Toniebox-style player: put a figure on the box and its music, audiobook, radio
 
 - **Work:** [issues](https://github.com/sir-toby/nfc-player/issues), slices under [#1](https://github.com/sir-toby/nfc-player/issues/1).
 
-**Status:** tag on plays, tag off stops after a debounce, music resumes per tag ([#6](https://github.com/sir-toby/nfc-player/issues/6)), end of content per type ([#9](https://github.com/sir-toby/nfc-player/issues/9)), the MA app can take over ([#10](https://github.com/sir-toby/nfc-player/issues/10)). Tags are linked on the service's own page ([link page](#link-page), [#11](https://github.com/sir-toby/nfc-player/issues/11)), or get a recorded message ([voice figures](#voice-figures), [#18](https://github.com/sir-toby/nfc-player/issues/18)). No buttons yet.
+**Status:** tag on plays, tag off stops after a debounce, music resumes per tag ([#6](https://github.com/sir-toby/nfc-player/issues/6)), end of content per type ([#9](https://github.com/sir-toby/nfc-player/issues/9)), the MA app can take over ([#10](https://github.com/sir-toby/nfc-player/issues/10)). Tags are linked on the service's own page ([link page](#link-page), [#11](https://github.com/sir-toby/nfc-player/issues/11)), or get a recorded message ([voice figures](#voice-figures), [#18](https://github.com/sir-toby/nfc-player/issues/18)). [Buttons](#buttons) for volume and next/previous track ([#7](https://github.com/sir-toby/nfc-player/issues/7)).
 
 ## Shape
 
@@ -12,11 +12,12 @@ One `asyncio` process (`src/nfc_player/`):
 
 | Module | Job |
 |---|---|
+| `buttons.py` | The USB buttons (evdev): volume steps with hold-repeat, next/previous; reopens the device after a replug |
 | `reader.py` | pyscard's `CardMonitor` + `ReaderMonitor` (threads) → `TagOn` / `TagOff` / `ReaderStatus` events. Reads only the UID (`FF CA 00 00 00`); switches the ACR1552U buzzer off on every reader that appears |
 | `tags.py` | `/data/tags.yaml`: UID → `type`, `uri`, `name`, `label`. Written by the link page, re-read when it changes on disk |
 | `player.py` | What an event does: tag on → play or resume, tag off → debounce, then save position + stop; different tag → swap at once; unknown tag → log only; queue update → follow the tag's content, see it end, detach the tag when the MA app takes over |
 | `state.py` | `/data/state.json`: position per music tag (and "ended" flags), written atomically on events only |
-| `music.py` | The MA WebSocket, reconnected with backoff; play/resume with repeat mode and autoplay off, stop, the queue position from the client's cache; the target queue's updates → `QueueChanged` events on the same queue as the reader's |
+| `music.py` | The MA WebSocket, reconnected with backoff; play/resume with repeat mode and autoplay off, stop, volume steps and track skips, the queue position from the client's cache; the target queue's updates → `QueueChanged` events on the same queue as the reader's |
 | `detect.py` | What the link page would link: the target queue's state → content or refusal |
 | `linkpage.py` | The link page and its JSON API, on the same port as `/health` |
 | `voice.py` | Voice messages in `/data/voice/`: sniffing, atomic writes, deleting files no tag points to |
@@ -40,8 +41,13 @@ Environment variables; [`.env.example`](.env.example) lists them.
 | `ON_END_AUDIOBOOK` | `stop` | The same for audiobooks. Radio has no setting: a station does not end |
 | `HTTP_PORT` | `8080` | `/health` and the link page |
 | `VOICE_BASE_URL` | – | The address Music Assistant reaches this service at, e.g. `http://<box>:8080`. Unset: [voice figures](#voice-figures) are off |
+| `NFC_PLAYER_BUTTONS` | – | The [buttons](#buttons)' input device, a `/dev/input/by-id/…` path. Unset: no buttons |
+| `BUTTON_PREV` | `288` | Key code of the previous-track button |
+| `BUTTON_NEXT` | `289` | Key code of the next-track button |
+| `BUTTON_VOL_DOWN` | `290` | Key code of the volume-down button |
+| `BUTTON_VOL_UP` | `291` | Key code of the volume-up button |
 | `LOG_LEVEL` | `INFO` | |
-| `INPUT_GID` | – | Host `input` gid, joined by the service (entrypoint) |
+| `INPUT_GID` | – | Host `input` gid, joined by the service (entrypoint); needed to read the buttons |
 
 ## tags.yaml
 
@@ -69,6 +75,23 @@ An older `cards.yaml` (the name before the rename) is not read; re-link the figu
 | Service stops within the debounce | The removal takes effect at once: position saved, then stop |
 
 Resume is `play_media(replace)` followed by `play_index(index, seek_position)`, so the first item may sound for a moment. With shuffle on in MA, the saved index points at a different item.
+
+## Buttons
+
+Four buttons on a USB encoder that reports as a joystick (a "Zero Delay" arcade encoder: inputs 1–4 are the key codes 288–291, `BTN_TRIGGER` … `BTN_TOP`). Any input device with key events works.
+
+| Button | What it does |
+|---|---|
+| Volume up / down | One volume step on the player (MA's `players/cmd/volume_up` or `volume_down`), also with nothing playing. Held: one step on press, then one every 300 ms until released |
+| Next | The next track; on the last track, the first one |
+| Previous | Back to the start of the current track if it has played for more than 5 s, else the track before. On the first track it restarts that track (no jump to the end) |
+
+- Next and previous act on press, only while a **track** plays (music, a voice message), whether a figure or the MA app started it: a jump to that queue index at second 0. Paused, ended or empty: ignored. Radio: nothing. Audiobooks and podcasts are ignored for now (chapters are [#8](https://github.com/sir-toby/nfc-player/issues/8)).
+- A figure's resume position follows the skip: the box reads where the queue is when the figure is lifted.
+- **The mapping is set per box**, in the environment (`BUTTON_*`): which code does what depends on where the buttons sit on the enclosure. The defaults (288 previous, 289 next, 290 volume down, 291 volume up) are only a starting point. Two buttons on one code, or a code that is not a number from 1 to 767, stop the service at start with an error. To find a button's code, press it and look for `unmapped button <code>` in the log (set a `BUTTON_*` to an unused code first if all four are mapped).
+- Only key events count. The encoder's other events (a constant stream of `EV_ABS` from its unconnected analog inputs, an `EV_MSC` scan code before every key) are dropped without logging. It sends no key autorepeat; the 300 ms repeat is the service's own.
+- A missing or unplugged device is logged once and opened again every 2 s: replugging the encoder needs no restart. Without the device the service runs as before; `/health` shows `"buttons": false`.
+- The container needs the device and read access to it: `/dev/input` mounted (a directory, so the `by-id` link still works after a replug), the input major `13` in `device_cgroup_rules`, and `INPUT_GID` set to the host's `input` group (see [Running it](#running-it)).
 
 ## Link page
 
@@ -142,19 +165,19 @@ Written by the service only, next to `tags.yaml`; no need to edit it. Format and
 `GET /health`:
 
 ```json
-{"ma": true, "reader": true, "buttons": null, "token_days_left": 287}
+{"ma": true, "reader": true, "buttons": true, "token_days_left": 287}
 ```
 
 - `ma`: connected to Music Assistant right now.
 - `reader`: the NFC reader is plugged in and seen by pcscd.
-- `buttons`: always `null` until the box has buttons (#7).
+- `buttons`: `true` while the [buttons](#buttons)' input device is open, `false` while `NFC_PLAYER_BUTTONS` is set but the device is missing or unreadable, `null` when it is not set.
 - `token_days_left`: whole days until `MA_TOKEN` expires, rounded down; negative once it has expired, `null` if the token carries no expiry date. MA's long-lived tokens are JWTs whose `exp` claim is the expiry (365 days after creation, never renewed), so it is read from the token itself; no extra setting. Below 30 days the service also logs a warning once a day.
 
-The status code is 200 while the loop answers and MA is connected or has been down for less than 2 minutes, else 503. Only that drives the Docker healthcheck: a missing reader or an expiring token shows in the JSON, for an external monitor to alert on, but does not mark the container unhealthy.
+The status code is 200 while the loop answers and MA is connected or has been down for less than 2 minutes, else 503. Only that drives the Docker healthcheck: a missing reader or buttons, or an expiring token, shows in the JSON, for an external monitor to alert on, but does not mark the container unhealthy.
 
 ## Image
 
-- Debian trixie, `pcscd` + `libccid` + `python3-pyscard` from Debian, the rest in a venv.
+- Debian trixie, `pcscd` + `libccid` + `python3-pyscard` + `python3-evdev` from Debian, the rest in a venv.
 - The entrypoint starts `pcscd --foreground --disable-polkit` as root and the service as uid 1000 (`setpriv`). If either exits, the container exits.
 - `ifdDriverOptions=0x0001` is set in libccid's `Info.plist` at build time, so the buzzer-off escape command is allowed.
 - CI builds the arm64 image on every push. A push to `main` publishes `ghcr.io/sir-toby/nfc-player:latest` and `:<git sha>`; a tag `vX.Y.Z` publishes `:X.Y.Z`.
@@ -168,8 +191,9 @@ The status code is 200 while the loop answers and MA is connected or has been do
    ```
    Check: `lsmod | grep pn533` prints nothing. Do not run `pcscd` on the host as well.
 2. **Data directory** owned by uid 1000 (the link page creates `tags.yaml` in it): `sudo mkdir -p data && sudo chown 1000:1000 data`.
-3. **Music Assistant token:** a dedicated MA user, long-lived token from *Settings → Profile*. It expires after 365 days; `/health` counts down (`token_days_left`).
-4. `cp .env.example .env` and fill it in, then:
+3. **Buttons** (optional): find the encoder under `/dev/input/by-id/` (e.g. `…-event-joystick`) for `NFC_PLAYER_BUTTONS`, and the host's `input` gid for `INPUT_GID`: `getent group input | cut -d: -f3`.
+4. **Music Assistant token:** a dedicated MA user, long-lived token from *Settings → Profile*. It expires after 365 days; `/health` counts down (`token_days_left`).
+5. `cp .env.example .env` and fill it in, then:
 
 ```yaml
 services:
@@ -182,8 +206,10 @@ services:
     volumes:
       - ./data:/data              # a directory, not single files: the atomic rename needs it
       - /dev/bus/usb:/dev/bus/usb
+      - /dev/input:/dev/input     # buttons; a directory, so a replugged encoder shows up
     device_cgroup_rules:
       - 'c 189:* rmw'             # USB; a replugged reader comes back without a recreate
+      - 'c 13:* rmw'              # input devices (buttons), the same for a replugged encoder
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')"]
 ```
@@ -195,7 +221,7 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/pytest && .venv/bin/ruff check . && .venv/bin/ruff format --check .
 ```
 
-pyscard is not needed for the tests: `reader.py` imports it only in `Reader.start()`.
+pyscard and evdev are not needed for the tests: `reader.py` imports pyscard only in `Reader.start()`, `buttons.py` imports evdev only to open the real device.
 
 ## To verify on the hardware
 
@@ -207,6 +233,8 @@ pyscard is not needed for the tests: `reader.py` imports it only in `Reader.star
 - [ ] Takeover and end detection need the queue to report the tag's URI (as a source, the current item or its album/playlist). A tag whose URI never shows there is never detached and its end goes unnoticed; lifting it still stops.
 
 - [ ] Voice figures (#18): a message recorded over HTTPS on a phone plays to the end and stops; a replaced message plays the new one; a messenger `.opus` upload plays. (Seen against MA 2.10.15: the queue's current item reports the `builtin://track/…` URI unchanged and `ended` at the end, so lifting, takeover and end detection follow it.)
+
+- [ ] Buttons (#7): all four work on the box; holding volume repeats and stops on release; replugging the encoder keeps them working without a restart. (Seen on the hardware: the device opens and its constant `EV_ABS` noise is dropped; no press tried against MA yet.)
 
 ## To verify against the running MA
 

@@ -3,9 +3,10 @@
 FROM debian:trixie-slim
 
 # python3-pyscard from Debian: PyPI has no Linux wheels and building needs swig + headers.
+# python3-evdev too (the buttons): its PyPI release is a source build needing gcc + headers.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      pcscd libccid python3 python3-venv python3-pyscard util-linux \
+      pcscd libccid python3 python3-venv python3-pyscard python3-evdev util-linux \
  && rm -rf /var/lib/apt/lists/*
 
 # ifdDriverOptions bit 0 allows escape commands, which the buzzer-off command needs.
@@ -18,7 +19,7 @@ COPY pyproject.toml README.md ./
 COPY src ./src
 RUN python3 -m venv --system-site-packages /opt/venv \
  && /opt/venv/bin/pip install --no-cache-dir . \
- && /opt/venv/bin/python -c "import smartcard, music_assistant_client, nfc_player"
+ && /opt/venv/bin/python -c "import smartcard, evdev, music_assistant_client, nfc_player"
 
 COPY docker/entrypoint.sh /entrypoint.sh
 ENV NFC_PLAYER_DATA=/data PYTHONUNBUFFERED=1

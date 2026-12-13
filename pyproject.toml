@@ -10,6 +10,7 @@ dependencies = [
     "aiohttp>=3.9",
     "pyyaml>=6",
     # pyscard is not listed: no Linux wheels on PyPI, the image uses Debian's python3-pyscard.
+    # evdev neither (the buttons; a source build on PyPI): the image uses python3-evdev.
 ]
 
 [project.optional-dependencies]

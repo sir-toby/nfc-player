@@ -30,22 +30,22 @@ def jwt(payload: object) -> str:
 
 
 @pytest.mark.parametrize(
-    ("down_for", "reader", "days", "status", "ma"),
+    ("down_for", "reader", "buttons", "days", "status", "ma"),
     [
-        (0.0, True, 300, 200, True),
-        (60.0, False, None, 200, False),
-        (121.0, True, 3, 503, False),
+        (0.0, True, True, 300, 200, True),
+        (60.0, False, False, None, 200, False),  # buttons configured, device missing
+        (121.0, True, None, 3, 503, False),  # no buttons configured
     ],
 )
-async def test_health(down_for, reader, days, status, ma):
-    app = create_app(lambda: down_for, lambda: reader, lambda: days)
+async def test_health(down_for, reader, buttons, days, status, ma):
+    app = create_app(lambda: down_for, lambda: reader, lambda: days, lambda: buttons)
     async with TestClient(TestServer(app)) as client:
         response = await client.get("/health")
         assert response.status == status
         assert await response.json() == {
             "ma": ma,
             "reader": reader,
-            "buttons": None,
+            "buttons": buttons,
             "token_days_left": days,
         }
 

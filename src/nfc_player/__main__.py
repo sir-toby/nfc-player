@@ -9,6 +9,7 @@ import sys
 import aiohttp
 from aiohttp import web
 
+from .buttons import Buttons
 from .config import ConfigError, load_settings
 from .health import TokenExpiry, create_app
 from .linkpage import OnReader, add_link_page
@@ -57,10 +58,16 @@ async def run() -> None:
         events.put_nowait(event)
 
     reader = Reader(lambda event: loop.call_soon_threadsafe(received, event))
+    buttons = Buttons(settings.buttons, settings.button_codes, music) if settings.buttons else None
 
     # No access log: the Docker healthcheck alone would write a line every 30 s to the SD card.
     token = TokenExpiry(settings.ma_token)
-    app = create_app(music.down_for, lambda: reader.present, token.days_left)
+    app = create_app(
+        music.down_for,
+        lambda: reader.present,
+        token.days_left,
+        lambda: None if buttons is None else buttons.present,
+    )
     voice = VoiceFiles(settings.data_dir, settings.voice_base_url)
     add_link_page(app, tags, music, on_reader, lambda: reader.present, voice)
     runner = web.AppRunner(app, access_log=None)
@@ -74,8 +81,14 @@ async def run() -> None:
     async with aiohttp.ClientSession() as session:
         ma_task = asyncio.create_task(music.run(session))
         warn_task = asyncio.create_task(warn_token_daily(token))
+        tasks = [ma_task, warn_task]
+        if buttons is not None:
+            # Straight to MA, not through the event queue: a press needs no tag and no lock.
+            tasks.append(asyncio.create_task(buttons.run()))
         reader.start()
         log.info("nfc-player running, target player %s", settings.ma_player_id)
+        if buttons is None:
+            log.info("NFC_PLAYER_BUTTONS not set: no buttons")
         if not voice.enabled:
             log.info("VOICE_BASE_URL not set: voice messages are off")
 
@@ -95,7 +108,7 @@ async def run() -> None:
         with contextlib.suppress(asyncio.CancelledError):
             await consumer
         await controller.shutdown()  # needs MA, so before the connection goes
-        for task in (ma_task, warn_task):
+        for task in tasks:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
