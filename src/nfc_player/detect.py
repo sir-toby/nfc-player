@@ -49,6 +49,8 @@ class QueueSnapshot:
     state: str = ""
     current_index: int | None = None
     current_origin: Ref | None = None
+    # Chapters in the current item's metadata (audiobook skips, #8); None: it reports none.
+    current_chapters: int | None = None
     autoplay_enabled: bool = False
     smart_shuffle_active: bool = False
 
@@ -194,7 +196,7 @@ async def read_queue(music: QueueSource) -> QueueSnapshot | None:
 
 def snapshot(queue: Any, origins: tuple[str | None, ...] | None = None) -> QueueSnapshot:
     item = queue.current_item
-    current = current_origin = None
+    current = current_origin = chapters = None
     if item is not None:
         media = item.media_item
         current = Ref(
@@ -204,6 +206,9 @@ def snapshot(queue: Any, origins: tuple[str | None, ...] | None = None) -> Queue
         )
         if item.origin is not None and item.origin.container is not None:
             current_origin = _ref(item.origin.container)
+        # An `ItemMapping` media item carries no metadata.
+        metadata = getattr(media, "metadata", None)
+        chapters = len(getattr(metadata, "chapters", None) or []) or None
     return QueueSnapshot(
         sources=tuple(_ref(source) for source in queue.sources),
         items=queue.items,
@@ -213,6 +218,7 @@ def snapshot(queue: Any, origins: tuple[str | None, ...] | None = None) -> Queue
         state=str(queue.state),
         current_index=queue.current_index,
         current_origin=current_origin,
+        current_chapters=chapters,
         autoplay_enabled=queue.autoplay_enabled,
         smart_shuffle_active=queue.smart_shuffle_active,
     )

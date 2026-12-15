@@ -4,7 +4,7 @@ A Toniebox-style player: put a figure on the box and its music, audiobook, radio
 
 - **Work:** [issues](https://github.com/sir-toby/nfc-player/issues), slices under [#1](https://github.com/sir-toby/nfc-player/issues/1).
 
-**Status:** tag on plays, tag off stops after a debounce, music resumes per tag ([#6](https://github.com/sir-toby/nfc-player/issues/6)), end of content per type ([#9](https://github.com/sir-toby/nfc-player/issues/9)), the MA app can take over ([#10](https://github.com/sir-toby/nfc-player/issues/10)). Tags are linked on the service's own page ([link page](#link-page), [#11](https://github.com/sir-toby/nfc-player/issues/11)), or get a recorded message ([voice figures](#voice-figures), [#18](https://github.com/sir-toby/nfc-player/issues/18)). [Buttons](#buttons) for volume and next/previous track ([#7](https://github.com/sir-toby/nfc-player/issues/7)).
+**Status:** tag on plays, tag off stops after a debounce, music resumes per tag ([#6](https://github.com/sir-toby/nfc-player/issues/6)), end of content per type ([#9](https://github.com/sir-toby/nfc-player/issues/9)), the MA app can take over ([#10](https://github.com/sir-toby/nfc-player/issues/10)). Tags are linked on the service's own page ([link page](#link-page), [#11](https://github.com/sir-toby/nfc-player/issues/11)), or get a recorded message ([voice figures](#voice-figures), [#18](https://github.com/sir-toby/nfc-player/issues/18)). [Buttons](#buttons) for volume and next/previous track ([#7](https://github.com/sir-toby/nfc-player/issues/7)) or audiobook chapter ([#8](https://github.com/sir-toby/nfc-player/issues/8)).
 
 ## Shape
 
@@ -17,7 +17,7 @@ One `asyncio` process (`src/nfc_player/`):
 | `tags.py` | `/data/tags.yaml`: UID → `type`, `uri`, `name`, `label`. Written by the link page, re-read when it changes on disk |
 | `player.py` | What an event does: tag on → play or resume, tag off → debounce, then save position + stop; different tag → swap at once; unknown tag → log only; queue update → follow the tag's content, see it end, detach the tag when the MA app takes over |
 | `state.py` | `/data/state.json`: position per music tag (and "ended" flags), written atomically on events only |
-| `music.py` | The MA WebSocket, reconnected with backoff; play/resume with repeat mode and autoplay off, stop, volume steps and track skips, the queue position from the client's cache; the target queue's updates → `QueueChanged` events on the same queue as the reader's |
+| `music.py` | The MA WebSocket, reconnected with backoff; play/resume with repeat mode and autoplay off, stop, volume steps, track skips and audiobook chapter seeks, the queue position from the client's cache; the target queue's updates → `QueueChanged` events on the same queue as the reader's |
 | `detect.py` | What the link page would link: the target queue's state → content or refusal |
 | `linkpage.py` | The link page and its JSON API, on the same port as `/health` |
 | `voice.py` | Voice messages in `/data/voice/`: sniffing, atomic writes, deleting files no tag points to |
@@ -83,10 +83,11 @@ Four buttons on a USB encoder that reports as a joystick (a "Zero Delay" arcade 
 | Button | What it does |
 |---|---|
 | Volume up / down | One volume step on the player (MA's `players/cmd/volume_up` or `volume_down`), also with nothing playing. Held: one step on press, then one every 300 ms until released |
-| Next | The next track; on the last track, the first one |
-| Previous | Back to the start of the current track if it has played for more than 5 s, else the track before. On the first track it restarts that track (no jump to the end) |
+| Next | The next track; on the last track, the first one. In an audiobook: the next chapter; in the last chapter, the first one |
+| Previous | Back to the start of the current track if it has played for more than 5 s, else the track before. On the first track it restarts that track (no jump to the end). In an audiobook the same with chapters |
 
-- Next and previous act on press, only while a **track** plays (music, a voice message), whether a figure or the MA app started it: a jump to that queue index at second 0. Paused, ended or empty: ignored. Radio: nothing. Audiobooks and podcasts are ignored for now (chapters are [#8](https://github.com/sir-toby/nfc-player/issues/8)).
+- Next and previous act on press, only while a **track** (music, a voice message) or an **audiobook** plays, whether a figure or the MA app started it. A track: a jump to that queue index at second 0. Paused, ended or empty: ignored. Radio and podcast episodes: nothing.
+- An audiobook is one queue item, so a chapter is a seek within it (MA's `player_queues/seek`) to the chapter's start. The chapters come from the book's metadata in MA (`metadata.chapters`); `current_chapters` in `GET /api/state` shows how many MA reports for what plays now. A book without chapters jumps 5 minutes back (not before the start) or forward; a forward jump that would reach the end is ignored (`no chapters, ±5 min would pass the end` in the log), so a press never ends the book.
 - A figure's resume position follows the skip: the box reads where the queue is when the figure is lifted.
 - **The mapping is set per box**, in the environment (`BUTTON_*`): which code does what depends on where the buttons sit on the enclosure. The defaults (288 previous, 289 next, 290 volume down, 291 volume up) are only a starting point. Two buttons on one code, or a code that is not a number from 1 to 767, stop the service at start with an error. To find a button's code, press it and look for `unmapped button <code>` in the log (set a `BUTTON_*` to an unused code first if all four are mapped).
 - Only key events count. The encoder's other events (a constant stream of `EV_ABS` from its unconnected analog inputs, an `EV_MSC` scan code before every key) are dropped without logging. It sends no key autorepeat; the 300 ms repeat is the service's own.
@@ -120,7 +121,7 @@ API (JSON; the page uses it, `curl` works too):
 
 | | |
 |---|---|
-| `GET /api/state` | Tag on the reader (UID, linked tag or `null`), the detection result, a raw view of the queue fields the rule reads (`sources`, `items`, `current`, `current_origin`, `is_dynamic`, `item_origins`, …) and all tags (a voice tag with `voice_file`, its path for the preview); `voice`: whether voice figures are on. Never contains the MA token; `user:password@` in URLs is masked |
+| `GET /api/state` | Tag on the reader (UID, linked tag or `null`), the detection result, a raw view of the queue fields the rule reads (`sources`, `items`, `current`, `current_origin`, `is_dynamic`, `item_origins`, …; also `current_chapters`, the chapters MA reports for the current item, `null` if none) and all tags (a voice tag with `voice_file`, its path for the preview); `voice`: whether voice figures are on. Never contains the MA token; `user:password@` in URLs is masked |
 | `POST /api/link` | `{"uid": "04…", "label": "optional"}`: links the tag on the reader to what the queue holds now. 409 if that tag is not on the box or the queue is refused |
 | `POST /api/rename` | `{"uid": "04…", "label": "…"}`; empty label removes it |
 | `POST /api/remove` | `{"uid": "04…"}` |
@@ -235,6 +236,7 @@ pyscard and evdev are not needed for the tests: `reader.py` imports pyscard only
 - [ ] Voice figures (#18): a message recorded over HTTPS on a phone plays to the end and stops; a replaced message plays the new one; a messenger `.opus` upload plays. (Seen against MA 2.10.15: the queue's current item reports the `builtin://track/…` URI unchanged and `ended` at the end, so lifting, takeover and end detection follow it.)
 
 - [x] Buttons (#7): all four work on the box; holding volume repeats and stops on release; replugging the encoder keeps them working without a restart. (Tested on the box on 2026-12-14.)
+- [ ] Audiobook chapters (#8): with an Audiobookshelf book playing, `current_chapters` in `GET /api/state` is a number (else MA delivers no chapters on the queue item and every book jumps ±5 min); next/previous land on chapter starts.
 
 ## To verify against the running MA
 

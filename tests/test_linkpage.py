@@ -162,6 +162,7 @@ async def test_state_shows_reader_tag_detection_and_raw_queue(client, setup):
         {"media_type": "playlist", "uri": "library://playlist/12", "name": "Kinderlieder"}
     ]
     assert (queue["items"], queue["is_dynamic"], queue["items_fetched"]) == (12, False, 12)
+    assert queue["current_chapters"] is None  # no metadata: chapter skips fall back to ±5 min
     assert [c["uid"] for c in body["tags"]] == ["04B0B1B2B3B4B5"]
 
 

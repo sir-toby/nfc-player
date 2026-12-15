@@ -4,11 +4,25 @@ from types import SimpleNamespace
 import pytest
 from music_assistant_models.enums import EventType, MediaType, PlaybackState, RepeatMode
 from music_assistant_models.errors import AuthenticationFailed
-from music_assistant_models.media_items import Audiobook, ItemMapping, Radio, Track
+from music_assistant_models.media_items import (
+    Audiobook,
+    ItemMapping,
+    MediaItemChapter,
+    MediaItemMetadata,
+    PodcastEpisode,
+    Radio,
+    Track,
+)
 from music_assistant_models.player_queue import PlayerQueue
 from music_assistant_models.queue_item import QueueItem, QueueItemOrigin
 
-from nfc_player.music import MusicAssistant, NotConnectedError, QueueChanged, skip_index
+from nfc_player.music import (
+    MusicAssistant,
+    NotConnectedError,
+    QueueChanged,
+    chapter_seek,
+    skip_index,
+)
 from nfc_player.state import Position
 
 
@@ -44,6 +58,7 @@ class FakeClient:
         self.player_queues = SimpleNamespace(
             play_media=self._play_media,
             play_index=self._play_index,
+            seek=self._seek,
             stop=self._stop,
             repeat=self._record("repeat"),
             autoplay=self._record("autoplay"),
@@ -91,6 +106,9 @@ class FakeClient:
 
     async def _play_index(self, queue_id, index, seek_position=0):
         self.calls.append(("play_index", queue_id, index, seek_position))
+
+    async def _seek(self, queue_id, position):
+        self.calls.append(("seek", queue_id, position))
 
     async def _stop(self, queue_id):
         self.calls.append(("stop", queue_id))
@@ -479,13 +497,29 @@ async def test_previous_counts_the_time_since_the_last_update():
             ),
         ),
         queue(
-            state=PlaybackState.PLAYING,
+            state=PlaybackState.PAUSED,
             current_item=playing_item(
                 Audiobook(item_id="7", provider="abs", name="B", provider_mappings=set())
             ),
         ),
+        queue(
+            state=PlaybackState.PLAYING,
+            current_item=playing_item(
+                PodcastEpisode(
+                    item_id="8",
+                    provider="abs",
+                    name="E",
+                    provider_mappings=set(),
+                    podcast=ItemMapping(
+                        item_id="9", provider="abs", name="P", media_type=MediaType.PODCAST
+                    ),
+                    position=1,
+                    duration=600,
+                )
+            ),
+        ),
     ],
-    ids=["no-queue", "paused", "ended", "empty", "radio", "audiobook"],
+    ids=["no-queue", "paused", "ended", "empty", "radio", "paused-audiobook", "podcast-episode"],
 )
 @pytest.mark.parametrize("forward", [True, False])
 async def test_skip_is_ignored_unless_a_track_plays(state, forward):
@@ -502,3 +536,115 @@ async def test_buttons_without_connection_raise():
         await ma.volume_step(True)
     with pytest.raises(NotConnectedError):
         await ma.skip(True)
+
+
+# Audiobook chapters (#8): a seek within the one queue item
+
+
+def chapters(*starts: float) -> list[MediaItemChapter]:
+    """Chapters starting at `starts`, numbered from 1; given shuffled to test the sorting."""
+    found = [
+        MediaItemChapter(position=i, name=f"Kapitel {i}", start=start)
+        for i, start in enumerate(starts, 1)
+    ]
+    return found[1::2] + found[0::2]
+
+
+BOOK_CHAPTERS = chapters(0.0, 600.0, 1500.0, 2400.0)  # a 3000 s book
+
+
+@pytest.mark.parametrize(
+    ("elapsed", "forward", "expected"),
+    [
+        (700.0, True, 1500.0),  # next: start of the next chapter
+        (0.0, True, 600.0),
+        (2500.0, True, 0.0),  # next in the last chapter wraps to the first
+        (700.0, False, 600.0),  # previous after more than 5 s: start of this chapter
+        (605.0, False, 0.0),  # up to 5 s: start of the chapter before
+        (600.0, False, 0.0),
+        (2402.0, False, 1500.0),
+        (3.0, False, 0.0),  # first chapter, early: restarts, no wrap to the end
+        (300.0, False, 0.0),
+    ],
+)
+def test_chapter_seek_with_chapters(elapsed, forward, expected):
+    assert chapter_seek(elapsed, BOOK_CHAPTERS, 3000.0, forward) == expected
+
+
+def test_chapter_seek_before_the_first_chapter_counts_as_the_first():
+    assert chapter_seek(4.0, chapters(10.0, 600.0), 1000.0, True) == 600.0
+    assert chapter_seek(4.0, chapters(10.0, 600.0), 1000.0, False) == 10.0
+
+
+@pytest.mark.parametrize(
+    ("elapsed", "forward", "duration", "expected"),
+    [
+        (1000.0, True, 3000.0, 1300.0),
+        (1000.0, False, 3000.0, 700.0),
+        (120.0, False, 3000.0, 0.0),  # back: not before the start
+        (2699.0, True, 3000.0, 2999.0),
+        (2700.0, True, 3000.0, None),  # forward would reach the end: ignored, the book goes on
+        (2900.0, True, 3000.0, None),
+        (2900.0, True, None, 3200.0),  # duration unknown: no limit
+        (2900.0, True, 0, 3200.0),
+    ],
+)
+def test_chapter_seek_without_chapters_jumps_5_minutes(elapsed, forward, duration, expected):
+    assert chapter_seek(elapsed, [], duration, forward) == expected
+
+
+def playing_book(elapsed: float, book_chapters=None) -> PlayerQueue:
+    metadata = MediaItemMetadata(chapters=book_chapters)
+    book = Audiobook(
+        item_id="7", provider="abs", name="B", provider_mappings=set(), metadata=metadata
+    )
+    return queue(
+        items=1,
+        current_index=0,
+        sources=[],
+        state=PlaybackState.PLAYING,
+        elapsed_time=elapsed,
+        current_item=playing_item(book, duration=3000),
+    )
+
+
+@pytest.mark.parametrize(
+    ("forward", "elapsed", "expected"),
+    [(True, 700.0, 1500), (False, 700.0, 600), (False, 603.0, 0), (True, 2500.0, 0)],
+)
+async def test_skip_in_an_audiobook_seeks_to_the_chapter(forward, elapsed, expected):
+    client = FakeClient()
+    client.queues["pi4"] = playing_book(elapsed, BOOK_CHAPTERS)
+    await connected_ma(client).skip(forward)
+    assert client.calls == [("seek", "pi4", expected)]
+
+
+async def test_a_fractional_chapter_start_is_rounded_up_into_the_chapter():
+    client = FakeClient()
+    client.queues["pi4"] = playing_book(100.0, chapters(0.0, 600.4, 1500.0))
+    await connected_ma(client).skip(True)
+    assert client.calls == [("seek", "pi4", 601)]
+
+
+async def test_chapter_previous_counts_the_time_since_the_last_update():
+    # The cache says 603 s, but 4 s have passed since: 7 s into chapter 2, so it restarts.
+    client = FakeClient()
+    client.queues["pi4"] = playing_book(603.0, BOOK_CHAPTERS)
+    await connected_ma(client, WALL + 4).skip(False)
+    assert client.calls == [("seek", "pi4", 600)]
+
+
+@pytest.mark.parametrize("book_chapters", [None, []])
+@pytest.mark.parametrize(
+    ("forward", "elapsed", "expected"),
+    [(True, 1000.5, [1301]), (False, 1000.5, [701]), (False, 60.0, [0]), (True, 2800.0, [])],
+)
+async def test_skip_in_an_audiobook_without_chapters_jumps_5_minutes(
+    book_chapters, forward, elapsed, expected, caplog
+):
+    client = FakeClient()
+    client.queues["pi4"] = playing_book(elapsed, book_chapters)
+    with caplog.at_level("INFO", logger="nfc_player.music"):
+        await connected_ma(client).skip(forward)
+    assert client.calls == [("seek", "pi4", second) for second in expected]
+    assert "no chapters" in caplog.text

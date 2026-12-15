@@ -1,6 +1,13 @@
 import pytest
 from music_assistant_models.enums import MediaType, PlaybackState
-from music_assistant_models.media_items import Audiobook, ItemMapping, Radio, Track
+from music_assistant_models.media_items import (
+    Audiobook,
+    ItemMapping,
+    MediaItemChapter,
+    MediaItemMetadata,
+    Radio,
+    Track,
+)
 from music_assistant_models.player_queue import PlayerQueue
 from music_assistant_models.queue_item import QueueItem, QueueItemOrigin
 
@@ -177,6 +184,25 @@ def item(media=None, origin=None, name="Lied") -> QueueItem:
 def test_single_items_from_ma_models(media, expected):
     queue = ma_queue(current_item=item(media, name="Volker Rosin - " + media.name))
     assert detect(snapshot(queue)) == expected  # the item's own name, not "artist - title"
+
+
+def test_raw_view_counts_the_current_items_chapters():
+    chapters = [
+        MediaItemChapter(position=i, name=f"Kapitel {i}", start=600.0 * (i - 1)) for i in (1, 2, 3)
+    ]
+    book = Audiobook(
+        item_id="li_8f2",
+        provider="audiobookshelf",
+        name="Das Sams",
+        provider_mappings=set(),
+        metadata=MediaItemMetadata(chapters=chapters),
+    )
+    assert snapshot(ma_queue(current_item=item(book))).raw()["current_chapters"] == 3
+    book.metadata.chapters = []
+    assert snapshot(ma_queue(current_item=item(book))).raw()["current_chapters"] is None
+    # A media item given only as a mapping has no metadata at all.
+    assert snapshot(ma_queue(current_item=item(PLAYLIST_MAPPING))).current_chapters is None
+    assert snapshot(ma_queue(current_item=None)).current_chapters is None
 
 
 class FakeQueueSource:

@@ -1,4 +1,4 @@
-"""The buttons: a USB input device (evdev) turned into volume steps and track skips.
+"""The buttons: a USB input device (evdev) turned into volume steps and track or chapter skips.
 
 - Only key events count. The encoder also sends a constant stream of `EV_ABS` noise from an
   unconnected analog input and an `EV_MSC` scan event before every key: dropped silently.

@@ -5,10 +5,12 @@ and with it a new subscription to the target queue's updates.
 """
 
 import asyncio
+import bisect
 import contextlib
 import logging
+import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -32,8 +34,11 @@ BACKOFF_MAX = 30.0
 # `autoplay` replaced `dont_stop_the_music` in schema 101; `play_media(start_position)` is 102.
 AUTOPLAY_SCHEMA = 101
 START_POSITION_SCHEMA = 102
-# Previous after this many seconds of a track goes back to its start, not to the track before.
+# Previous after this many seconds of a track (or chapter) goes back to its start, not to the one
+# before.
 RESTART_AFTER_SECONDS = 5.0
+# Next/previous in an audiobook without chapter metadata: a jump of this many seconds.
+NO_CHAPTER_JUMP_SECONDS = 300.0
 
 
 class NotConnectedError(Exception):
@@ -157,12 +162,14 @@ class MusicAssistant:
         await (players.volume_up if up else players.volume_down)(self.player_id)
 
     async def skip(self, forward: bool) -> None:
-        """Next or previous track, by the rules in `skip_index`; only while a track plays.
+        """Next or previous track or audiobook chapter; only while one of those plays.
 
-        Radio is live, and audiobook or podcast chapters are a separate thing (issue #8): for
+        A track: a jump to the queue index from `skip_index`, not MA's own next/previous (those
+        only wrap with repeat on). An audiobook is one queue item, so its chapters are a seek
+        within it, to the second from `chapter_seek` (±5 min if MA reports no chapters).
+        Radio is live and podcast episodes are queue items of their own (not chapters): for
         those, and with nothing playing (paused, ended, empty), the press is ignored. Whether a
         tag or the MA app started it does not matter: the queue's current item decides.
-        A jump to an index, not MA's own next/previous: those only wrap with repeat on.
         """
         client = self._require_client()
         queue = client.player_queues.get(self.player_id)
@@ -172,16 +179,40 @@ class MusicAssistant:
             return
         item = queue.current_item
         kind = MediaType.UNKNOWN if item is None else item.media_type
-        if kind != MediaType.TRACK:
-            log.info("%s: %s plays, not a track, ignored", direction, kind.value)
+        if kind not in (MediaType.TRACK, MediaType.AUDIOBOOK):
+            log.info("%s: %s plays, not a track or audiobook, ignored", direction, kind.value)
             return
         position = self._position(queue)
         if position is None:
             log.info("%s: no current item, ignored", direction)
             return
+        if kind == MediaType.AUDIOBOOK:
+            await self._skip_chapter(client, item, position.elapsed, forward)
+            return
         index = skip_index(position, queue.items, forward)
         log.info("%s: item %d -> %d", direction, position.index, index)
         await client.player_queues.play_index(self.player_id, index, seek_position=0)
+
+    async def _skip_chapter(self, client: Any, item: Any, elapsed: float, forward: bool) -> None:
+        direction = "next" if forward else "previous"
+        chapters = _chapters(item)
+        target = chapter_seek(elapsed, chapters, item.duration, forward)
+        if not chapters:
+            if target is None:
+                log.info("%s: no chapters, ±5 min would pass the end, ignored", direction)
+                return
+            log.info("%s: no chapters, ±5 min: %d s -> %d s", direction, elapsed, target)
+        else:
+            log.info(
+                "%s: chapter %d -> %d (%d s)",
+                direction,
+                _chapter_at(elapsed, chapters) + 1,
+                _chapter_at(target, chapters) + 1,
+                target,
+            )
+        # Whole seconds, rounded up: a fractional chapter start rounded down would land in the
+        # chapter before, and the next "next" would go to the same chapter again.
+        await client.player_queues.seek(self.player_id, math.ceil(target))
 
     def playing(self, uri: str) -> bool:
         """Whether the queue is playing `uri` right now, e.g. still from before a restart."""
@@ -319,6 +350,49 @@ def skip_index(position: Position, items: int, forward: bool) -> int:
     if position.elapsed > RESTART_AFTER_SECONDS or position.index == 0:
         return position.index
     return position.index - 1
+
+
+def chapter_seek(
+    elapsed: float, chapters: Sequence[Any], duration: float | None, forward: bool
+) -> float | None:
+    """The second in an audiobook next/previous seeks to, from `elapsed` seconds into it.
+
+    With `chapters` (`MediaItemChapter`s, any order), the rules of `skip_index`: next goes to
+    the start of the next chapter and wraps from the last one to the first; previous after
+    `RESTART_AFTER_SECONDS` of a chapter goes to its start, earlier to the start of the chapter
+    before, except in the first chapter, which restarts too.
+
+    Without chapters, a jump of `NO_CHAPTER_JUMP_SECONDS` back (not before 0) or forward. None
+    when forward would reach the end of a book of known `duration`: the press is ignored rather
+    than ending the book (a seek to its end would finish it and stop).
+    """
+    if not chapters:
+        if not forward:
+            return max(0.0, elapsed - NO_CHAPTER_JUMP_SECONDS)
+        target = elapsed + NO_CHAPTER_JUMP_SECONDS
+        return None if duration and target >= duration else target
+    starts = sorted(chapter.start for chapter in chapters)
+    current = _chapter_at(elapsed, chapters)
+    if forward:
+        return starts[(current + 1) % len(starts)]
+    if elapsed - starts[current] > RESTART_AFTER_SECONDS or current == 0:
+        return starts[current]
+    return starts[current - 1]
+
+
+def _chapter_at(elapsed: float, chapters: Sequence[Any]) -> int:
+    """Index (0-based, by start) of the chapter `elapsed` is in; before the first: 0."""
+    starts = sorted(chapter.start for chapter in chapters)
+    return max(0, bisect.bisect_right(starts, elapsed) - 1)
+
+
+def _chapters(item: Any) -> list[Any]:
+    """The current queue item's chapters from its media item's metadata; [] if it has none.
+
+    The media item may be an `ItemMapping`, which carries no metadata.
+    """
+    metadata = getattr(item.media_item, "metadata", None)
+    return list(getattr(metadata, "chapters", None) or [])
 
 
 def _schema(client: Any) -> int:
