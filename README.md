@@ -139,7 +139,7 @@ A figure that plays a voice message: recorded on the link page or uploaded there
 
 | | |
 |---|---|
-| File | `/data/voice/<random id>.<ext>`, next to `tags.yaml`. The extension comes from the first bytes: Ogg, WebM/Matroska, MP4/M4A, MP3, WAV, FLAC; anything else is refused. Max 20 MB, checked while the upload streams in. No transcoding: MA decodes it with ffmpeg |
+| File | `/data/voice/<random id>.<ext>`, next to `tags.yaml`. The extension comes from the first bytes: Ogg, WebM/Matroska, MP4/M4A, AAC (ADTS, e.g. Signal), MP3, WAV, FLAC; anything else is refused. Max 20 MB, checked while the upload streams in. No transcoding: MA decodes it with ffmpeg |
 | tags.yaml | `type: voice`, `uri: builtin://track/<VOICE_BASE_URL>/voice/<file>`, `name` = the message's name |
 | Writes | The file goes to a temp name, fsync, rename; then `tags.yaml`. If that fails, the new file is deleted. A file no tag points to is deleted after each change and once at startup |
 | Serving | `GET /voice/<file>`, no login, like the rest of the page; MA fetches the message from there, so `VOICE_BASE_URL` must be an address the MA host reaches. It can't be taken from the request: the phone may come through a proxy MA can't reach |

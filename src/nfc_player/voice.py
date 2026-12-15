@@ -20,13 +20,14 @@ URI_PREFIX = "builtin://track/"
 MAX_BYTES = 20 * 1024 * 1024
 SNIFF_BYTES = 12  # enough for every signature below
 TEMP_PREFIX = ".upload-"
-FILE_NAME = re.compile(r"[A-Za-z0-9_-]{22}\.(ogg|webm|m4a|mp3|wav|flac)")
+FILE_NAME = re.compile(r"[A-Za-z0-9_-]{22}\.(ogg|webm|m4a|aac|mp3|wav|flac)")
 _URI_FILE = re.compile(r".*/voice/(" + FILE_NAME.pattern + r")")
 
 MEDIA_TYPES = {
     "ogg": "audio/ogg",
     "webm": "audio/webm",
     "m4a": "audio/mp4",
+    "aac": "audio/aac",
     "mp3": "audio/mpeg",
     "wav": "audio/wav",
     "flac": "audio/flac",
@@ -41,6 +42,10 @@ def sniff(head: bytes) -> str | None:
         return "webm"
     if head[4:8] == b"ftyp":  # MP4 / M4A
         return "m4a"
+    # ADTS (raw AAC, e.g. Signal voice notes): sync 0xFFF and layer 00. Before MP3, whose
+    # frame sync 0xFFE overlaps it and whose layer is never 00.
+    if len(head) >= 2 and head[0] == 0xFF and head[1] & 0xF6 == 0xF0:
+        return "aac"
     if head.startswith(b"ID3") or (len(head) >= 2 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0):
         return "mp3"
     if head.startswith(b"RIFF") and head[8:12] == b"WAVE":

@@ -21,6 +21,8 @@ WEBM = b"\x1a\x45\xdf\xa3" + bytes(60)
         (b"\x00\x00\x00\x20ftypM4A " + bytes(4), "m4a"),
         (b"ID3\x04\x00" + bytes(10), "mp3"),
         (b"\xff\xfb\x90\x64" + bytes(10), "mp3"),
+        (b"\xff\xf1\x50\x40\x0c\x7f\xfc\x01" + bytes(4), "aac"),  # ADTS, e.g. Signal
+        (b"\xff\xf9\x50\x40" + bytes(8), "aac"),  # ADTS, MPEG-2
         (b"RIFF\x24\x08\x00\x00WAVEfmt ", "wav"),
         (b"fLaC\x00\x00\x00\x22" + bytes(8), "flac"),
     ],
