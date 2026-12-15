@@ -234,7 +234,7 @@ pyscard and evdev are not needed for the tests: `reader.py` imports pyscard only
 
 - [ ] Voice figures (#18): a message recorded over HTTPS on a phone plays to the end and stops; a replaced message plays the new one; a messenger `.opus` upload plays. (Seen against MA 2.10.15: the queue's current item reports the `builtin://track/…` URI unchanged and `ended` at the end, so lifting, takeover and end detection follow it.)
 
-- [ ] Buttons (#7): all four work on the box; holding volume repeats and stops on release; replugging the encoder keeps them working without a restart. (Seen on the hardware: the device opens and its constant `EV_ABS` noise is dropped; no press tried against MA yet.)
+- [x] Buttons (#7): all four work on the box; holding volume repeats and stops on release; replugging the encoder keeps them working without a restart. (Tested on the box on 2026-12-14.)
 
 ## To verify against the running MA
 
