@@ -1,0 +1,141 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#f4f1ec}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/addons/":"./node_modules/three/examples/jsm/"}}</script>
+</head><body>
+<script type="module">
+import * as THREE from 'three';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+
+const p = new URLSearchParams(location.search);
+const view = p.get('view') || 'outside';
+const dir = p.get('dir') ? `../out/${p.get('dir')}/` : '../out/';
+const W = 1200, H = 900;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H);
+renderer.setPixelRatio(1);
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xf4f1ec);
+// Modell: Z oben -> Szene: Y oben
+const root = new THREE.Group();
+root.rotation.x = -Math.PI / 2;
+root.position.set(0, 0, 74);
+scene.add(root);
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0xbbaa99, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+sun.position.set(-120, 260, 180);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -200, right: 200, top: 200, bottom: -200 });
+scene.add(sun);
+
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), new THREE.ShadowMaterial({ opacity: 0.18 }));
+floor.rotation.x = -Math.PI / 2;
+floor.position.y = view === 'exploded' ? -45 : -0.05;
+floor.receiveShadow = true;
+scene.add(floor);
+
+const xray = !['outside', 'lid', 'mount', 'corner', 'boden', 'rinne'].includes(view);
+const C = {
+  shell:     { color: 0x7fb3a8, opacity: xray ? 0.16 : 1 },
+  bottom:    { color: 0x6a9c91, opacity: xray ? 0.35 : 1 },
+  pcb:       { color: 0x1f5fb0 },
+  pcb_parts: { color: 0x2b2b2b },
+  antenna:   { color: 0xffd34d },
+  solder:    { color: 0xd8d8d8 },
+  screws:    { color: 0x9aa3ab },
+  ferrite:   { color: 0x3a3a3a },
+  encoder:   { color: 0xefe6b8 },
+  enc_plugs: { color: 0xffffff },
+  buttons:   { color: 0xe94e3c },
+  contacts:  { color: 0xc0c0c0 },
+  cables:    { color: 0x303030 },
+  base:      { color: 0xf2f2f2 },
+  figure:    { color: 0xf0a030 },
+  sticker:   { color: 0xe8c547 },
+};
+const up = 55, down = -40;
+const explode = view === 'exploded'
+  ? { shell: up, pcb: up, pcb_parts: up, antenna: up, solder: up, screws: up, ferrite: up, buttons: up, contacts: up, cables: up,
+      bottom: down, encoder: down, enc_plugs: down, base: up + 30, figure: up + 30 }
+  : view === 'base_bottom' ? { sticker: -8 } : {};
+if (view === 'exploded') { C.shell.opacity = 0.35; }
+
+const loader = new STLLoader();
+const fileName = p.get('file');
+if (fileName) {
+  // Einzelne Druckdatei, liegt auf z = 0
+  const geo = await new STLLoader().loadAsync(`../print/${fileName}.stl`);
+  geo.computeVertexNormals(); geo.computeBoundingBox();
+  const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x7fb3a8, roughness: 0.55 }));
+  m.castShadow = true;
+  const g = new THREE.Group(); g.rotation.x = -Math.PI / 2; g.add(m); scene.add(g);
+  g.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), new THREE.LineBasicMaterial({ color: 0x2f6b60, transparent: true, opacity: 0.5 })));
+  const r = geo.boundingBox.getSize(new THREE.Vector3()).length();
+  const cam = new THREE.PerspectiveCamera(30, W / H, 1, 3000);
+  cam.position.set(-0.9 * r, 1.3 * r, 1.4 * r); cam.lookAt(0, 0, 0);
+  renderer.render(scene, cam); window.__done = true;
+  throw new Error('done');
+}
+const baseView = view.startsWith('base');
+const hide = view === 'lid' ? ['base', 'figure', 'sticker']
+  : view === 'base_bottom' ? Object.keys(C).filter(n => !['base', 'sticker'].includes(n))
+  : view === 'rinne' ? ['shell', 'pcb', 'pcb_parts', 'antenna', 'solder', 'screws', 'ferrite', 'buttons', 'contacts', 'figure', 'base', 'sticker', 'cables']
+  : view === 'boden' ? ['shell', 'pcb', 'pcb_parts', 'antenna', 'solder', 'screws', 'ferrite', 'buttons', 'contacts', 'figure', 'base', 'sticker']
+  : view === 'corner' ? ['bottom', 'encoder', 'enc_plugs', 'buttons', 'contacts', 'figure', 'base', 'sticker']
+  : view === 'mount' ? ['bottom', 'encoder', 'enc_plugs', 'buttons', 'contacts', 'figure', 'base', 'sticker', 'cables']
+  : baseView ? Object.keys(C).filter(n => n !== 'base') : ['sticker'];
+if (baseView || view === 'mount' || view === 'corner') {
+  floor.visible = false;
+  const fill = new THREE.DirectionalLight(0xffffff, 1.4);
+  fill.position.set(60, -120, 80);
+  scene.add(fill);
+}
+await Promise.all(Object.entries(C).filter(([n]) => !hide.includes(n)).map(async ([name, c]) => {
+  const geo = await loader.loadAsync(`${dir}${name}.stl`);
+  geo.computeVertexNormals();
+  const op = c.opacity ?? 1;
+  const mat = new THREE.MeshStandardMaterial({
+    color: c.color, roughness: 0.55, metalness: 0.05,
+    transparent: op < 1, opacity: op, depthWrite: op >= 1,
+    side: op < 1 ? THREE.DoubleSide : THREE.FrontSide,
+  });
+  const m = new THREE.Mesh(geo, mat);
+  m.castShadow = op >= 1; m.receiveShadow = true;
+  m.position.z = explode[name] || 0;
+  if (op < 1) m.renderOrder = 10;
+  root.add(m);
+  if (op < 1 || baseView) {
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30),
+      new THREE.LineBasicMaterial({ color: baseView ? 0x8a8a8a : 0x2f6b60, transparent: true, opacity: 0.55 }));
+    edges.position.copy(m.position); edges.renderOrder = 11;
+    root.add(edges);
+  }
+}));
+
+const cams = {
+  outside:  { pos: [-150, 175, 250], look: [0, 18, 0], fov: 32 },
+  xray:     { pos: [-150, 165, 245], look: [0, 18, 0], fov: 32 },
+  exploded: { pos: [-260, 170, 300], look: [0, 50, 0], fov: 36 },
+  lid:      { pos: [-60, 200, 170],   look: [0, 40, -5], fov: 28 },
+  base_top:    { pos: [-45, 95, 60],  look: [0, 49, 3.5], fov: 30 },
+  base_bottom: { pos: [-45, 5, 60],   look: [0, 48, 3.5], fov: 30 },
+  rinne:    { pos: [45, 45, -110],   look: [26, 6, -52], fov: 34 },
+  boden:    { pos: [110, 120, -150], look: [5, 5, -20], fov: 32 },
+  corner:   { pos: [-10, -60, -10],  look: [28, 22, -62], fov: 40 },
+  mount:    { pos: [-35, -110, 60],  look: [0, 40, -5], fov: 40 },
+  top:      { pos: [0, 400, 0.01],   look: [0, 0, 0],  fov: 30 },
+};
+const v = cams[view];
+const cam = new THREE.PerspectiveCamera(v.fov, W / H, 1, 3000);
+cam.position.set(...v.pos);
+cam.lookAt(...v.look);
+renderer.render(scene, cam);
+window.__done = true;
+</script>
+</body></html>

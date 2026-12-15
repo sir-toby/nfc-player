@@ -5,3 +5,7 @@ __pycache__/
 .ruff_cache/
 .env
 /data/
+
+# enclosure: renders and their STLs are generated
+enclosure/out/
+enclosure/render/node_modules/
