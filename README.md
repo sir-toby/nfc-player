@@ -3,6 +3,7 @@
 A Toniebox-style player: put a figure on the box and its music, audiobook, radio station or voice message plays through [Music Assistant](https://music-assistant.io/); lift it and playback stops.
 
 - **Work:** [issues](https://github.com/sir-toby/nfc-player/issues), slices under [#1](https://github.com/sir-toby/nfc-player/issues/1).
+- **Enclosure:** 3D model, print files and measured parts in [`enclosure/`](enclosure/).
 
 **Status:** tag on plays, tag off stops after a debounce, music resumes per tag ([#6](https://github.com/sir-toby/nfc-player/issues/6)), end of content per type ([#9](https://github.com/sir-toby/nfc-player/issues/9)), the MA app can take over ([#10](https://github.com/sir-toby/nfc-player/issues/10)). Tags are linked on the service's own page ([link page](#link-page), [#11](https://github.com/sir-toby/nfc-player/issues/11)), or get a recorded message ([voice figures](#voice-figures), [#18](https://github.com/sir-toby/nfc-player/issues/18)). [Buttons](#buttons) for volume and next/previous track ([#7](https://github.com/sir-toby/nfc-player/issues/7)) or audiobook chapter ([#8](https://github.com/sir-toby/nfc-player/issues/8)).
 
