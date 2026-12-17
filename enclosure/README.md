@@ -81,8 +81,11 @@ Measured by hand on the delivered parts, in mm.
 | Reader mount | Screw bosses Ø5.5 from the lid. Pilot hole Ø1.6, 3.4 deep: 4.5 screw − 1.6 PCB + 0.5 spare, so the lid stays closed. Two pegs Ø1 in the 16 holes |
 | Figure spot | **Flat** lid with an engraved cross (26 × 1.6, 0.4 deep), its centre over the antenna centre. 3 of lid above the antenna. A recess was tried first: with the lid face on the bed it cannot be printed (its floor hangs in the air) |
 | Figures | Mixed. Big figures (foot > 25) get the sticker straight under the foot and are lined up on the cross. Small figures sit on a base |
-| Figure base | **Ø30 × 3.2**. Underneath: recess Ø27 × 0.6 for the Ø25 sticker (1 mm play for glue, 1.5 rim). One magnet in the centre, sealed in during the print. The figure is glued on top |
-| Magnets | Ø4 × 1.5 discs. **Centring instead of a recess:** one magnet in the base centre, two stacked in the lid under the cross (glued in from below into a boss, 1 of lid above them). One pair only, so the base turns freely. 2 between the magnets. Tested: 4 such magnets right on the antenna centre, tag still read from 2 cm |
+| Figure base | **Ø30 × 3**. Underneath: recess Ø27 × 0.6 for the Ø25 sticker (1 mm play for glue, 1.5 rim). One magnet in the centre, sealed in during the print (0.6 skin on top, 0.6 floor below). The figure is glued on top |
+| Magnets | **Ø10 × 1** discs, one kind only. **Centring instead of a recess:** one in the base centre, two stacked in the lid under the cross (act like one Ø10 × 2; glued in from below into a flat boss Ø14, `LID_MAG_SKIN` = 1 of lid above them). One pair only, so the base turns freely. 2.2 between the magnets |
+| Magnet forces | Simulated with magpylib (N38, ±30 %). Held: **~250 g**. While placing, the base is pulled down ~50 g at 5 mm above the lid; it is pulled to the centre from ~8 mm off. For comparison Ø4 × 1.5 (1 / 2 stacked): 75 g, 5 g at 5 mm. Ø10 × 2 on both sides: 460 g, more than the box weighs, so the box would lift with the figure. A thicker `LID_MAG_SKIN` (1.5) brings it down to ~200 g. The plastic over the magnets carries this easily (~0.03 N/mm²) |
+| NFC and magnets | Tested with Ø4: 4 magnets right on the antenna centre, tag still read from 2 cm. **Ø10 is more metal right on the sticker: test it** |
+| Weight | Pocket on the bottom plate under the volume buttons, outside the antenna area: tray 64 × 38 outside, ~30 cm³ inside, closed by `gewicht_deckel` (glued). Steel washers or steel shot: ~150 g. Sand: only ~45 g. Box without weight: roughly 250–300 g (estimate) |
 | Volume buttons | On top in front of the figure, hole centres 45 apart |
 | Previous/next | In the side walls, level with the figure, below the PCB. Side tabs turned to front and back so they clear the PCB |
 | Button holes | 29.0 in the model. To be checked with test print 2 |
@@ -117,16 +120,17 @@ All STLs are already oriented for the bed, no supports needed.
 |---|---|---|
 | `test1_deckel_platine` | Lid section 66 × 91 with cross, magnet boss, 4 screw bosses, 2 pegs | first |
 | `test2_buttonloecher` | Holes 28.6 / 29.0 / 29.4 in 3 wall, sizes engraved | first |
-| `sockel` | Figure base Ø30 × 3.2 with a sealed magnet pocket | glue face down, **pause at 2.2** |
+| `sockel` | Figure base Ø30 × 3 with a sealed magnet pocket | glue face down, **pause at 1.8** |
+| `gewicht_deckel` | Cover for the weight pocket | plate down |
 | `gehaeuse`, `gehaeuse_v2` | Walls + lid | lid face down |
-| `bodenplatte`, `bodenplatte_v2` | Bottom plate | flat |
+| `bodenplatte`, `bodenplatte_v2` | Bottom plate with encoder frame, weight pocket, feet recesses | flat |
 
 **Base with magnet:** printed top face down, the magnet pocket is closed on both sides.
-1. In the slicer, add a pause (M600 / "pause print") **after the layer at 2.2 mm**, i.e. before the layer at 2.4 (0.2 layers).
+1. In the slicer, add a pause (M600 / "pause print") **after the layer at 1.8 mm**, i.e. before the layer at 2.0 (0.2 layers).
 2. At the pause, put one magnet in the pocket, **the right way up** (below), and resume. The next layers bridge over it.
 
 **Magnet polarity.** All bases must be attracted by the lid, so they are set up against the lid:
-1. Glue two magnets (stacked) into the boss under the lid. Their polarity does not matter.
+1. Glue two magnets (stacked, they align themselves) into the boss under the lid. Their polarity does not matter.
 2. Put a magnet on the cross on top of the lid; it snaps into the attracting position. Stack more magnets on top of it; each takes the same orientation.
 3. For each base, take the top magnet off the stack **without turning it** and put it into the pocket with the face that pointed **down** (towards the lid) now facing **up**. The base is printed upside down, so in use that face points down again.
 
@@ -144,22 +148,21 @@ When printing the box:
    - Do the screws bite without cracking the boss? If not, change the pilot hole Ø1.6.
 2. Magnets into the lid boss, reader on the Pi, a base with a sticker and magnet on the cross.
    - It must be read, centred and slightly off-centre.
-   - Does the magnet centre the base noticeably? If it is too weak, a third magnet can stick under the lid stack (1.9 of room to the PCB), or `LID_MAG_N` goes up.
+   - Is it still read with the Ø10 magnets? Does the base snap to the centre, without lifting the test piece when pulled off?
+   - Too strong: `LID_MAG_SKIN` up (1.5). Too weak: a third magnet under the lid stack (2 of room to the PCB).
    - Lifted, playback stops after the debounce.
 3. A sticker straight on the lid, as under a big figure.
 4. Optional: a steel washer at the front next to the test piece, for a possible weight pocket.
 
-Done so far: the first test 1 (with the recess) showed the recess cannot be printed; magnets on the antenna do not hurt reading.
+Done so far: the first test 1 (with the recess) showed the recess cannot be printed; Ø4 magnets on the antenna do not hurt reading.
 
 **Test 2, buttons:** which hole holds a button firmly, with the latches catching behind the edge?
 
-Feed the results back into `model.py`: `SCREW_PILOT`, `HOLE_BTN`, `LID_MAG_N`.
+Feed the results back into `model.py`: `SCREW_PILOT`, `HOLE_BTN`, `LID_MAG_SKIN`.
 
 ## Open
 
 - **Results** of the new test 1 (screws, centring with the magnets) and test 2.
 - **v1 or v2** for the Y splitter.
-- **Weight against sliding, not modelled.** A pocket in the bottom plate under the volume buttons (~85 × 35 × 15) would sit outside the antenna area.
-  - Steel washers would add ~200–300 g; check them against reading first.
-  - Sand or plaster would add ~100–150 g and is harmless for NFC.
+- **Weight:** steel in the pocket is ~30 mm below and in front of the antenna, behind the ferrite; check reading once with washers next to the test piece.
 - The bumper diameter, if the bumpers bought differ from Ø12.

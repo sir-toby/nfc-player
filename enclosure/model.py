@@ -39,16 +39,18 @@ R_TOP = 4.0  # obere Kanten
 # Figurenplatz: Deckel oben flach (eine Mulde lässt sich mit der Oberseite auf dem
 # Bett nicht drucken), nur ein eingraviertes Kreuz. Zentriert wird mit Magneten.
 CROSS_LEN, CROSS_W, CROSS_DEPTH = 26.0, 1.6, 0.4
-# Magnete Ø4 x 1,5. Deckel: 2 gestapelt, von unten eingeklebt, 1 mm Haut darüber.
-MAG_D, MAG_H = 4.0, 1.5
-LID_MAG_N, LID_MAG_SKIN, LID_MAG_BOSS_D = 2, 1.0, 7.5
+# Magnete Ø10 x 1. Deckel: 2 gestapelt (wirkt wie Ø10 x 2), von unten in einen flachen
+# Dom geklebt, LID_MAG_SKIN Deckel darüber. Haltekraft simuliert (magpylib, N38) ~250 g
+# bei 1 mm; mehr Haut = weniger Kraft (1,5 mm ~200 g).
+MAG_D, MAG_H = 10.0, 1.0
+LID_MAG_N, LID_MAG_SKIN, LID_MAG_BOSS_D = 2, 1.0, 14.0
 LID_MAG_POCKET = (MAG_D + 0.2, LID_MAG_N * MAG_H + 0.1)
 # Figurensockel: Sticker Ø25 in Mulde Ø27 (Kleber-Toleranz), Rand 1,5. Darüber ein
 # Magnet, beim Druck eingeschlossen. Schichten von oben (Druckrichtung, Oberseite
-# auf dem Bett): 0,6 Haut | 1,6 Magnettasche | 0,4 Boden | 0,6 Sticker-Mulde.
-BASE_D, BASE_H = 30.0, 3.2
+# auf dem Bett): 0,6 Haut | 1,2 Magnettasche | 0,6 Boden | 0,6 Sticker-Mulde.
+BASE_D, BASE_H = 30.0, 3.0
 STICKER_D, STICKER_DEPTH = 27.0, 0.6
-BASE_MAG_POCKET = (MAG_D + 0.3, 1.6)
+BASE_MAG_POCKET = (MAG_D + 0.3, 1.2)
 BASE_MAG_TOP_SKIN = 0.6
 BASE_PAUSE_Z = BASE_MAG_TOP_SKIN + BASE_MAG_POCKET[1]  # Druckpause: Magnet einlegen
 Z_LID = H - T  # Unterseite Deckel
@@ -136,11 +138,12 @@ for rot in (0, 90):
 # Magnet-Dom unter dem Kreuz, Tasche von unten offen
 lid_mag_top = H - LID_MAG_SKIN
 lid_mag_bottom = lid_mag_top - LID_MAG_POCKET[1]
-shell += Pos(0, FIG_Y, (lid_mag_bottom + Z_LID) / 2) * Cylinder(
-    LID_MAG_BOSS_D / 2, Z_LID - lid_mag_bottom
+lid_boss_bottom = min(lid_mag_bottom, Z_LID) - 0.9  # Wand rund um die Tasche zum Kleben
+shell += Pos(0, FIG_Y, (lid_boss_bottom + Z_LID) / 2) * Cylinder(
+    LID_MAG_BOSS_D / 2, Z_LID - lid_boss_bottom
 )
-shell -= Pos(0, FIG_Y, (lid_mag_bottom + lid_mag_top) / 2 - 0.05) * Cylinder(
-    LID_MAG_POCKET[0] / 2, LID_MAG_POCKET[1] + 0.1
+shell -= Pos(0, FIG_Y, (lid_boss_bottom + lid_mag_top) / 2 - 0.05) * Cylinder(
+    LID_MAG_POCKET[0] / 2, lid_mag_top - lid_boss_bottom + 0.1
 )
 # Lautstärke-Löcher
 for sx in (-1, 1):
@@ -200,6 +203,31 @@ FOOT_D, FOOT_DEPTH = 13.0, 1.0
 FEET = [(sx * 33, y) for sx in (-1, 1) for y in (22, D - 22)]
 for x, y in FEET:
     bottom -= Pos(x, y, FOOT_DEPTH / 2) * Cylinder(FOOT_D / 2, FOOT_DEPTH + 0.01)
+
+# Gewichtstasche vorne unter den Lautstärke-Buttons (außerhalb der Antennenfläche):
+# offene Wanne auf der Bodenplatte, Deckel als eigenes Teil (einkleben).
+# Platz: Eck-Dome ab x = 33,5; Buttons mit Kontakten bis z = 23.
+WEIGHT_X, WEIGHT_Y0, WEIGHT_Y1, WEIGHT_TOP = 32.0, T + 1.0, PCB_Y0 - 1.0, 19.0
+WEIGHT_WALL, WEIGHT_COVER_T = 1.6, 1.6
+w_len = WEIGHT_Y1 - WEIGHT_Y0
+w_mid = (WEIGHT_Y0 + WEIGHT_Y1) / 2
+tray = Pos(0, w_mid, (T + WEIGHT_TOP) / 2) * Box(2 * WEIGHT_X, w_len, WEIGHT_TOP - T)
+tray -= Pos(0, w_mid, (T + WEIGHT_TOP) / 2 + 0.01) * Box(
+    2 * WEIGHT_X - 2 * WEIGHT_WALL, w_len - 2 * WEIGHT_WALL, WEIGHT_TOP - T
+)
+bottom += tray
+# Deckel: Platte auf den Wänden, Steg 2 mm tief in die Wanne (0,3 Spiel)
+w_in = (2 * WEIGHT_X - 2 * WEIGHT_WALL - 0.6, w_len - 2 * WEIGHT_WALL - 0.6)
+weight_cover = Pos(0, w_mid, WEIGHT_TOP + WEIGHT_COVER_T / 2) * Box(
+    2 * WEIGHT_X, w_len, WEIGHT_COVER_T
+)
+weight_cover += Pos(0, w_mid, WEIGHT_TOP - 1) * (
+    Box(w_in[0], w_in[1], 2) - Box(w_in[0] - 2.4, w_in[1] - 2.4, 2.1)
+)
+WEIGHT_VOLUME = (2 * WEIGHT_X - 2 * WEIGHT_WALL) * (w_len - 2 * WEIGHT_WALL) * (WEIGHT_TOP - T - 2)
+weight = Pos(0, w_mid, T + (WEIGHT_TOP - T - 2) / 2) * Box(
+    2 * WEIGHT_X - 2 * WEIGHT_WALL - 1, w_len - 2 * WEIGHT_WALL - 1, WEIGHT_TOP - T - 2
+)
 
 # v2: Rinne für das Y-Stück (35 x 13 x 7), hochkant, Kabelende zum Schlitz.
 # Ein Anschlag hinten nimmt den Zug am Pi-Kabel auf, ein Kabelbinder hält es fest.
@@ -330,6 +358,8 @@ parts = {
     "base": base,
     "sticker": sticker,
     "magnets": magnets,
+    "weight_cover": weight_cover,
+    "weight": weight,
     "figure": figure,
 }
 

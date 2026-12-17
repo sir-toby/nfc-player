@@ -59,11 +59,13 @@ const C = {
   figure:    { color: 0xf0a030 },
   sticker:   { color: 0xe8c547 },
   magnets:   { color: 0x9a9aa8 },
+  weight_cover: { color: 0x5f8f85, opacity: xray ? 0.35 : 1 },
+  weight:    { color: 0x6b6b75 },
 };
 const up = 55, down = -40;
 const explode = view === 'exploded'
   ? { shell: up, pcb: up, pcb_parts: up, antenna: up, solder: up, screws: up, ferrite: up, magnets: up, buttons: up, contacts: up, cables: up,
-      bottom: down, encoder: down, enc_plugs: down, base: up + 30, figure: up + 30 }
+      bottom: down, encoder: down, enc_plugs: down, weight: down, weight_cover: down + 25, base: up + 30, figure: up + 30 }
   : view === 'base_bottom' ? { sticker: -8 } : {};
 if (view === 'exploded') { C.shell.opacity = 0.35; }
 
@@ -86,10 +88,10 @@ if (fileName) {
 const baseView = view.startsWith('base');
 const hide = view === 'lid' ? ['base', 'figure', 'sticker', 'magnets']
   : view === 'base_bottom' ? Object.keys(C).filter(n => !['base', 'sticker'].includes(n))
-  : view === 'rinne' ? ['shell', 'pcb', 'pcb_parts', 'antenna', 'solder', 'screws', 'ferrite', 'buttons', 'contacts', 'figure', 'base', 'sticker', 'cables']
-  : view === 'boden' ? ['shell', 'pcb', 'pcb_parts', 'antenna', 'solder', 'screws', 'ferrite', 'buttons', 'contacts', 'figure', 'base', 'sticker']
-  : view === 'corner' ? ['bottom', 'encoder', 'enc_plugs', 'buttons', 'contacts', 'figure', 'base', 'sticker']
-  : view === 'mount' ? ['bottom', 'encoder', 'enc_plugs', 'buttons', 'contacts', 'figure', 'base', 'sticker', 'cables']
+  : view === 'rinne' ? ['shell', 'pcb', 'pcb_parts', 'antenna', 'solder', 'screws', 'ferrite', 'buttons', 'contacts', 'figure', 'base', 'sticker', 'cables', 'magnets']
+  : view === 'boden' ? ['shell', 'pcb', 'pcb_parts', 'antenna', 'solder', 'screws', 'ferrite', 'buttons', 'contacts', 'figure', 'base', 'sticker', 'magnets']
+  : view === 'corner' ? ['bottom', 'encoder', 'enc_plugs', 'buttons', 'contacts', 'figure', 'base', 'sticker', 'magnets']
+  : view === 'mount' ? ['bottom', 'encoder', 'enc_plugs', 'buttons', 'contacts', 'figure', 'base', 'sticker', 'cables', 'magnets']
   : baseView ? Object.keys(C).filter(n => n !== 'base') : ['sticker'];
 if (baseView || view === 'mount' || view === 'corner') {
   floor.visible = false;

@@ -31,6 +31,8 @@ def save(name, shape):
 sfx = "" if m.VARIANT == "v1" else f"_{m.VARIANT}"
 save(f"gehaeuse{sfx}", to_bed(m.shell, flip=True))  # Deckel nach unten drucken
 save(f"bodenplatte{sfx}", to_bed(m.bottom))
+if m.VARIANT == "v1":
+    save("gewicht_deckel", to_bed(m.weight_cover, flip=True))  # Platte aufs Bett
 if m.VARIANT != "v1":
     raise SystemExit  # Sockel und Testdrucke sind in allen Varianten gleich
 save("sockel", to_bed(m.base, flip=True))  # Klebefläche aufs Bett, Sticker-Mulde oben
