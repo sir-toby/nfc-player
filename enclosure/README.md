@@ -14,15 +14,12 @@
 | [`render/`](render/) | three.js page + Playwright script that renders the views in [`images/`](images/) |
 | [`images/`](images/) | Renders of the current state |
 
-Variant selection: `VARIANT=v1` (default) or `VARIANT=v2`, see [Variants](#variants).
-
 ```sh
 python -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/python export_print.py              # print/ for v1, plus base and test prints
-VARIANT=v2 .venv/bin/python export_print.py   # print/*_v2
-.venv/bin/python model.py                     # out/*.stl for the renders (VARIANT=v2 → out/v2/)
+.venv/bin/python export_print.py   # print/
+.venv/bin/python model.py          # out/*.stl for the renders
 cd render && npm ci && cd ..
-node render/shoot.js outside,xray,top,file:gehaeuse   # → out/*.png; DIR=v2 for variant 2
+node render/shoot.js outside,xray,top,file:gehaeuse   # → out/*.png
 ```
 
 `shoot.js` needs `playwright-core` (or `PLAYWRIGHT_CORE=<path>`) and a Chromium (`CHROMIUM=<path>`, default `/usr/bin/chromium`). To look at all views in a browser, serve this folder (`python3 -m http.server`) and open `render/index.html?view=<name>`.
@@ -94,23 +91,22 @@ Measured by hand on the delivered parts, in mm.
 | Feet | 4 shallow recesses (Ø13 × 1) under the bottom plate for adhesive bumpers Ø12. Against sliding when the side buttons are pressed |
 | Cable exit | Slot 5.5 wide in the back wall, open at the bottom: lay the cable in, the bottom plate closes it |
 
+### Y splitter and strain relief
+
+- The Y splitter stands on its edge in a channel on the bottom plate, right of the encoder, its Pi end towards the cable slot (x = 26).
+- A stop at the back with a notch for the cable (open at the top) takes the pull on the cable. The tapered end seats in the notch.
+- A cable tie runs through one of two grooves under the splitter.
+- An earlier variant had the splitter loose and a cable-tie post hanging from the lid; dropped in favour of the channel.
+
+![Bottom plate with encoder, weight pocket and Y splitter](images/boden.png)
+
+![End of the channel: stop with the cable notch](images/rinne.png)
+
 **Clearances checked in the model:**
-- Slot to corner boss: v1 2.75, v2 4.75.
-- v1 post: 3 to the solder joint, 4 to the back wall.
-- v2 channel: 2.1 to the corner boss, 1.4 to the encoder frame.
-
-### Variants
-
-Both are in `print/`, the test prints are the same for both.
-
-- **v1** (`gehaeuse`, `bodenplatte`): the Y splitter lies loose. A post hangs from the lid, and a cable tie around it is the strain relief.
-- **v2** (`gehaeuse_v2`, `bodenplatte_v2`):
-  - The Y splitter stands on its edge in a channel on the bottom plate, right of the encoder, its Pi end towards the slot.
-  - A stop at the back with a notch for the cable (open at the top) takes the pull on the cable. The tapered end seats in the notch.
-  - A cable tie runs through one of two grooves under the splitter.
-  - No post. The slot moves 2 towards the middle (x = 26).
-
-![v2: bottom plate with encoder and Y splitter](images/boden_v2.png)
+- Cable slot to corner boss: 4.75.
+- Channel: 2.1 to the corner boss, 1.4 to the encoder frame.
+- Weight pocket: 1.5 to the front corner bosses, 2.4 below the volume button contacts.
+- Lid magnet boss: 2 above the PCB.
 
 ## Print files
 
@@ -122,8 +118,8 @@ All STLs are already oriented for the bed, no supports needed.
 | `test2_buttonloecher` | Holes 28.6 / 29.0 / 29.4 in 3 wall, sizes engraved | first |
 | `sockel` | Figure base Ø30 × 3 with a sealed magnet pocket | glue face down, **pause at 1.8** |
 | `gewicht_deckel` | Cover for the weight pocket | plate down |
-| `gehaeuse`, `gehaeuse_v2` | Walls + lid | lid face down |
-| `bodenplatte`, `bodenplatte_v2` | Bottom plate with encoder frame, weight pocket, feet recesses | flat |
+| `gehaeuse` | Walls + lid | lid face down |
+| `bodenplatte` | Bottom plate with encoder frame, Y-splitter channel, weight pocket, feet recesses | flat |
 
 **Base with magnet:** printed top face down, the magnet pocket is closed on both sides.
 1. In the slicer, add a pause (M600 / "pause print") **after the layer at 1.8 mm**, i.e. before the layer at 2.0 (0.2 layers).
@@ -163,6 +159,5 @@ Feed the results back into `model.py`: `SCREW_PILOT`, `HOLE_BTN`, `LID_MAG_SKIN`
 ## Open
 
 - **Results** of the new test 1 (screws, centring with the magnets) and test 2.
-- **v1 or v2** for the Y splitter.
 - **Weight:** steel in the pocket is ~30 mm below and in front of the antenna, behind the ferrite; check reading once with washers next to the test piece.
 - The bumper diameter, if the bumpers bought differ from Ø12.

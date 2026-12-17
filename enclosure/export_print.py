@@ -28,17 +28,13 @@ def save(name, shape):
 
 
 # --- Gesamtmodell ----------------------------------------------------------
-sfx = "" if m.VARIANT == "v1" else f"_{m.VARIANT}"
-save(f"gehaeuse{sfx}", to_bed(m.shell, flip=True))  # Deckel nach unten drucken
-save(f"bodenplatte{sfx}", to_bed(m.bottom))
-if m.VARIANT == "v1":
-    save("gewicht_deckel", to_bed(m.weight_cover, flip=True))  # Platte aufs Bett
-if m.VARIANT != "v1":
-    raise SystemExit  # Sockel und Testdrucke sind in allen Varianten gleich
+save("gehaeuse", to_bed(m.shell, flip=True))  # Deckel nach unten drucken
+save("bodenplatte", to_bed(m.bottom))
+save("gewicht_deckel", to_bed(m.weight_cover, flip=True))  # Platte aufs Bett
 save("sockel", to_bed(m.base, flip=True))  # Klebefläche aufs Bett, Sticker-Mulde oben
 
 # --- Test 1: Deckelstück mit Platinenhalter --------------------------------
-# Ausschnitt aus dem echten Deckel: Mulde, Kreuz, 4 Schraubdome, 2 Haltenasen.
+# Ausschnitt aus dem echten Deckel: Kreuz, Magnet-Dom, 4 Schraubdome, 2 Haltenasen.
 cut = Pos(0, m.PCB_Y0 + m.PCB_L / 2, m.H - 15) * Box(m.PCB_W + 8, m.PCB_L + 1, 30)
 test_lid = m.shell & cut
 save("test1_deckel_platine", to_bed(test_lid, flip=True))

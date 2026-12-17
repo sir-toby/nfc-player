@@ -1,15 +1,10 @@
 """NFC-Player-Gehäuse, Konzeptmodell (build123d).
 
 Koordinaten in mm: X = Breite (links/rechts), Y = Tiefe (0 = Vorderkante),
-Z = Höhe (0 = Unterkante). Exportiert jedes Teil als STL nach out/ (v1) bzw. out/v2/
+Z = Höhe (0 = Unterkante). Exportiert jedes Teil als STL nach out/
 (nur für die Renderbilder; Druckdateien macht export_print.py).
-
-Varianten (Umgebungsvariable VARIANT):
-  v1  Y-Stück frei, Kabelbinder-Pfosten am Deckel
-  v2  Y-Stück in einer Rinne auf der Bodenplatte, direkt vor dem Kabelschlitz
 """
 
-import os
 from pathlib import Path
 
 from build123d import (
@@ -27,8 +22,7 @@ from build123d import (
     fillet,
 )
 
-VARIANT = os.environ.get("VARIANT", "v1")
-OUT = Path(__file__).parent / "out" / ("" if VARIANT == "v1" else VARIANT)
+OUT = Path(__file__).parent / "out"
 OUT.mkdir(parents=True, exist_ok=True)
 
 # --- Hauptmaße ---------------------------------------------------------------
@@ -168,13 +162,8 @@ for sx in (-1, 1):
     for y in (T + 6, D - T - 6):
         shell += Pos(sx * (W / 2 - T - 6), y, (Z_LID + T) / 2) * Cylinder(4.5, Z_LID - T)
         shell -= Pos(sx * (W / 2 - T - 6), y, (Z_LID + T) / 2 - 1) * Cylinder(1.25, Z_LID - T)
-# Kabel-Pfosten und Kabelauslass hinten rechts
-POST = (18.0, D - T - 7)  # Pfosten: 3 mm neben der Lötstelle, weg vom Eck-Dom
-SLOT_X = (
-    28.0 if VARIANT == "v1" else 26.0
-)  # Kabelschlitz: Luft zum Eck-Dom (v2: Rinne braucht Platz)
-if VARIANT == "v1":
-    shell += Pos(POST[0], POST[1], (Z_LID + 15) / 2) * Cylinder(3, Z_LID - 15)
+# Kabelauslass hinten rechts, vor ihm die Rinne für das Y-Stück (Bodenplatte)
+SLOT_X = 26.0  # Luft zum Eck-Dom
 # Kabelschlitz von unten offen (Kabel einlegen, Bodenplatte schließt ihn)
 CABLE_D = 5.5
 shell -= Pos(SLOT_X, D - T / 2, 14 / 2) * Box(CABLE_D, T + 1, 14)
@@ -229,28 +218,27 @@ weight = Pos(0, w_mid, T + (WEIGHT_TOP - T - 2) / 2) * Box(
     2 * WEIGHT_X - 2 * WEIGHT_WALL - 1, w_len - 2 * WEIGHT_WALL - 1, WEIGHT_TOP - T - 2
 )
 
-# v2: Rinne für das Y-Stück (35 x 13 x 7), hochkant, Kabelende zum Schlitz.
+# Rinne für das Y-Stück (35 x 13 x 7), hochkant, Kabelende zum Schlitz.
 # Ein Anschlag hinten nimmt den Zug am Pi-Kabel auf, ein Kabelbinder hält es fest.
 YP_L, YP_H, YP_W = 35.0, 13.0, 7.0
 YP_Y1 = D - T - 9  # hinteres Ende (Kabelabgang), davor Platz für die Tülle
 YP_Y0 = YP_Y1 - YP_L
 YP_Z0 = T
 TIE_Y = (YP_Y0 + 5, YP_Y0 + 15)  # Abstand zu den Fuß-Mulden
-if VARIANT == "v2":
-    ch_in, wall, ch_h = YP_W + 0.6, 1.6, 10.0
-    y_in0, y_in1 = YP_Y0 - 1, YP_Y1 + 1  # Innenraum, 1 mm Spiel an beiden Enden
-    y_out1 = y_in1 + wall  # Rückseite des Anschlags
-    rinne = Pos(SLOT_X, (y_in0 + y_out1) / 2, T + ch_h / 2) * Box(
-        ch_in + 2 * wall, y_out1 - y_in0, ch_h
-    )
-    rinne -= Pos(SLOT_X, (y_in0 - 1 + y_in1) / 2, T + ch_h / 2 + 0.01) * Box(
-        ch_in, y_in1 - y_in0 + 1, ch_h
-    )  # vorne offen
-    # Kerbe für das Kabel durch den Anschlag, von 1 mm über dem Boden bis oben offen
-    rinne -= Pos(SLOT_X, (y_in1 + y_out1) / 2, T + 1 + ch_h / 2) * Box(CABLE_D, wall + 2, ch_h)
-    bottom += rinne
-    for y in TIE_Y:  # Kabelbinder: Nut unter dem Y-Stück, Durchlass in den Wänden
-        bottom -= Pos(SLOT_X, y, T) * Box(ch_in + 2 * wall + 1, 4, 3)
+ch_in, wall, ch_h = YP_W + 0.6, 1.6, 10.0
+y_in0, y_in1 = YP_Y0 - 1, YP_Y1 + 1  # Innenraum, 1 mm Spiel an beiden Enden
+y_out1 = y_in1 + wall  # Rückseite des Anschlags
+rinne = Pos(SLOT_X, (y_in0 + y_out1) / 2, T + ch_h / 2) * Box(
+    ch_in + 2 * wall, y_out1 - y_in0, ch_h
+)
+rinne -= Pos(SLOT_X, (y_in0 - 1 + y_in1) / 2, T + ch_h / 2 + 0.01) * Box(
+    ch_in, y_in1 - y_in0 + 1, ch_h
+)  # vorne offen
+# Kerbe für das Kabel durch den Anschlag, von 1 mm über dem Boden bis oben offen
+rinne -= Pos(SLOT_X, (y_in1 + y_out1) / 2, T + 1 + ch_h / 2) * Box(CABLE_D, wall + 2, ch_h)
+bottom += rinne
+for y in TIE_Y:  # Kabelbinder: Nut unter dem Y-Stück, Durchlass in den Wänden
+    bottom -= Pos(SLOT_X, y, T) * Box(ch_in + 2 * wall + 1, 4, 3)
 
 # --- Leser-Platine ---------------------------------------------------------
 pcb = Pos(0, PCB_Y0 + PCB_L / 2, PCB_Z + PCB_T / 2) * Box(PCB_W, PCB_L, PCB_T)
@@ -292,36 +280,22 @@ for sx in (-1, 1):
     btn_contacts += c
 
 # --- Kabel -----------------------------------------------------------------
-J = (POST[0] - 2, POST[1] - 4, 20)  # Y-Verzweigung am Pfosten
 s0 = (8, PCB_Y0 + PCB_L + 10, PCB_Z + 1)
-if VARIANT == "v2":
-    zc = YP_Z0 + YP_H / 2
-    front = (SLOT_X, YP_Y0 - 3, zc)
-    cables = [
-        Pos(SLOT_X, (YP_Y0 + YP_Y1) / 2, zc) * Box(YP_W, YP_L, YP_H),  # Y-Stück
-        seg(s0, (14, D - T - 4, 34), 2),
-        seg((14, D - T - 4, 34), (18, YP_Y0 - 10, 20), 2),
-        seg((18, YP_Y0 - 10, 20), front, 2),  # zum Leser
-        seg(front, (12, ENC_Y + ENC_L / 2 + 4, 12), 1.8),  # zum Encoder
-        seg((12, ENC_Y + ENC_L / 2 + 4, 12), (6, ENC_Y + ENC_L / 2 - 4, ENC_Z + 4), 1.8),
-        seg((SLOT_X, YP_Y1, zc), (SLOT_X, D - T - 2, 11), 2.5),
-        seg((SLOT_X, D - T - 2, 11), (SLOT_X, D + 25, 11), 2.5),  # zum Pi
-    ]
-    tie = Pos(SLOT_X, TIE_Y[1], zc) * Box(YP_W + 3, 2.5, YP_H + 3) - Pos(
-        SLOT_X, TIE_Y[1], zc
-    ) * Box(YP_W + 1, 3, YP_H + 1)
-else:
-    cables = [
-        seg(s0, (14, D - T - 4, 34), 2),
-        seg((14, D - T - 4, 34), J, 2),  # zum Leser
-        seg(J, (SLOT_X, D - T - 2, 14), 2.5),
-        seg((SLOT_X, D - T - 2, 14), (SLOT_X, D + 25, 14), 2.5),
-        seg(J, (12, ENC_Y + ENC_L / 2 + 4, 12), 1.8),  # zum Encoder
-        seg((12, ENC_Y + ENC_L / 2 + 4, 12), (6, ENC_Y + ENC_L / 2 - 4, ENC_Z + 4), 1.8),
-    ]
-    tie = Pos(POST[0], POST[1], 20) * Cylinder(4.2, 2.5) - Pos(POST[0], POST[1], 20) * Cylinder(
-        3.2, 3
-    )
+zc = YP_Z0 + YP_H / 2
+front = (SLOT_X, YP_Y0 - 3, zc)
+cables = [
+    Pos(SLOT_X, (YP_Y0 + YP_Y1) / 2, zc) * Box(YP_W, YP_L, YP_H),  # Y-Stück
+    seg(s0, (14, D - T - 4, 34), 2),
+    seg((14, D - T - 4, 34), (18, YP_Y0 - 10, 20), 2),
+    seg((18, YP_Y0 - 10, 20), front, 2),  # zum Leser
+    seg(front, (12, ENC_Y + ENC_L / 2 + 4, 12), 1.8),  # zum Encoder
+    seg((12, ENC_Y + ENC_L / 2 + 4, 12), (6, ENC_Y + ENC_L / 2 - 4, ENC_Z + 4), 1.8),
+    seg((SLOT_X, YP_Y1, zc), (SLOT_X, D - T - 2, 11), 2.5),
+    seg((SLOT_X, D - T - 2, 11), (SLOT_X, D + 25, 11), 2.5),  # zum Pi
+]
+tie = Pos(SLOT_X, TIE_Y[1], zc) * Box(YP_W + 3, 2.5, YP_H + 3) - Pos(SLOT_X, TIE_Y[1], zc) * Box(
+    YP_W + 1, 3, YP_H + 1
+)
 
 # --- Figur auf Sockel ------------------------------------------------------
 base_z = H
