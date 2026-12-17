@@ -75,7 +75,7 @@ Measured by hand on the delivered parts, in mm.
 | Size | **94 × 148 × 48** outside. Wall, lid and bottom plate 3. Vertical edges R10, top edges R4 |
 | Material | PLA or PETG. No carbon- or metal-filled filament, it damps NFC |
 | Reader | Lengthwise under the lid, antenna to the front, 3 air gap below the lid (for the SIM socket) |
-| Reader mount | Screw bosses Ø5.5 from the lid. Pilot hole Ø1.6, 3.4 deep: 4.5 screw − 1.6 PCB + 0.5 spare, so the lid stays closed. Two pegs Ø1 in the 16 holes |
+| Reader mount | Screw bosses Ø5.5 from the lid. Pilot hole Ø1.8 (1.6 printed too tight), 3.4 deep: 4.5 screw − 1.6 PCB + 0.5 spare, so the lid stays closed. Two pegs Ø1 in the 16 holes |
 | Figure spot | **Flat** lid with an engraved cross (26 × 1.6, 0.4 deep), its centre over the antenna centre. 3 of lid above the antenna. A recess was tried first: with the lid face on the bed it cannot be printed (its floor hangs in the air) |
 | Figures | Mixed. Big figures (foot > 25) get the sticker straight under the foot and are lined up on the cross. Small figures sit on a base |
 | Figure base | **Ø30 × 3**. Underneath: recess Ø27 × 0.6 for the Ø25 sticker (1 mm play for glue, 1.5 rim). One magnet in the centre, sealed in during the print (0.6 skin on top, 0.6 floor below). The figure is glued on top |
@@ -153,7 +153,7 @@ When printing the box:
 
 Done so far:
 - First test 1 (with the recess): the recess cannot be printed; Ø4 magnets on the antenna do not hurt reading.
-- Second test 1 (flat lid): screw pitch off by 0.5 each way, corrected to 66 × 53.
+- Second test 1 (flat lid): screw pitch off by 0.5 each way, corrected to 66 × 53. Screws bit, but tight: pilot 1.6 → 1.8. Reading and magnets not tested yet.
 - Test 2 round 1: holes up to 29.4 too small.
 - Bottom plate printed: fits, no change.
 

@@ -65,7 +65,7 @@ SCREW_PITCH_L, SCREW_PITCH_W = 66.0, 53.0
 SCREW_EDGE = 13.25  # vordere Schraube: Abstand von der Lötkante
 SCREW_D, SCREW_L, SCREW_HEAD = 2.0, 4.5, 3.0  # Blechschraube aus dem Originalgehäuse
 SCREW_HOLE_D = 2.0  # Loch in der Platine (Darstellung)
-SCREW_PILOT = 1.6  # Kernloch im Dom
+SCREW_PILOT = 1.8  # Kernloch im Dom (1,6 war nach dem Druck zu eng)
 SCREW_HOLES = [
     (sx * SCREW_PITCH_W / 2, PCB_Y0 + PCB_L - d)
     for sx in (-1, 1)
