@@ -58,10 +58,11 @@ const C = {
   base:      { color: 0xf2f2f2 },
   figure:    { color: 0xf0a030 },
   sticker:   { color: 0xe8c547 },
+  magnets:   { color: 0x9a9aa8 },
 };
 const up = 55, down = -40;
 const explode = view === 'exploded'
-  ? { shell: up, pcb: up, pcb_parts: up, antenna: up, solder: up, screws: up, ferrite: up, buttons: up, contacts: up, cables: up,
+  ? { shell: up, pcb: up, pcb_parts: up, antenna: up, solder: up, screws: up, ferrite: up, magnets: up, buttons: up, contacts: up, cables: up,
       bottom: down, encoder: down, enc_plugs: down, base: up + 30, figure: up + 30 }
   : view === 'base_bottom' ? { sticker: -8 } : {};
 if (view === 'exploded') { C.shell.opacity = 0.35; }
@@ -83,7 +84,7 @@ if (fileName) {
   throw new Error('done');
 }
 const baseView = view.startsWith('base');
-const hide = view === 'lid' ? ['base', 'figure', 'sticker']
+const hide = view === 'lid' ? ['base', 'figure', 'sticker', 'magnets']
   : view === 'base_bottom' ? Object.keys(C).filter(n => !['base', 'sticker'].includes(n))
   : view === 'rinne' ? ['shell', 'pcb', 'pcb_parts', 'antenna', 'solder', 'screws', 'ferrite', 'buttons', 'contacts', 'figure', 'base', 'sticker', 'cables']
   : view === 'boden' ? ['shell', 'pcb', 'pcb_parts', 'antenna', 'solder', 'screws', 'ferrite', 'buttons', 'contacts', 'figure', 'base', 'sticker']

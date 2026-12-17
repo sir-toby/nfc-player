@@ -36,11 +36,21 @@ W, D, H = 94.0, 148.0, 48.0
 T = 3.0  # Wand, Deckel, Boden
 R_CORNER = 10.0  # senkrechte Kanten
 R_TOP = 4.0  # obere Kanten
-RECESS = 0.5  # Figurenmulde
+# Figurenplatz: Deckel oben flach (eine Mulde lässt sich mit der Oberseite auf dem
+# Bett nicht drucken), nur ein eingraviertes Kreuz. Zentriert wird mit Magneten.
 CROSS_LEN, CROSS_W, CROSS_DEPTH = 26.0, 1.6, 0.4
-# Figurensockel: Sticker Ø25 in Mulde Ø27 (Kleber-Toleranz), Rand 1,5
-BASE_D, BASE_H = 30.0, 3.0
-STICKER_D, STICKER_DEPTH = 27.0, 0.5
+# Magnete Ø4 x 1,5. Deckel: 2 gestapelt, von unten eingeklebt, 1 mm Haut darüber.
+MAG_D, MAG_H = 4.0, 1.5
+LID_MAG_N, LID_MAG_SKIN, LID_MAG_BOSS_D = 2, 1.0, 7.5
+LID_MAG_POCKET = (MAG_D + 0.2, LID_MAG_N * MAG_H + 0.1)
+# Figurensockel: Sticker Ø25 in Mulde Ø27 (Kleber-Toleranz), Rand 1,5. Darüber ein
+# Magnet, beim Druck eingeschlossen. Schichten von oben (Druckrichtung, Oberseite
+# auf dem Bett): 0,6 Haut | 1,6 Magnettasche | 0,4 Boden | 0,6 Sticker-Mulde.
+BASE_D, BASE_H = 30.0, 3.2
+STICKER_D, STICKER_DEPTH = 27.0, 0.6
+BASE_MAG_POCKET = (MAG_D + 0.3, 1.6)
+BASE_MAG_TOP_SKIN = 0.6
+BASE_PAUSE_Z = BASE_MAG_TOP_SKIN + BASE_MAG_POCKET[1]  # Druckpause: Magnet einlegen
 Z_LID = H - T  # Unterseite Deckel
 
 # Leser-Platine: längs, Antenne vorne
@@ -116,15 +126,22 @@ def rounded_box(w, d, h, r_vert, r_top=0.0):
 
 shell = Pos(0, D / 2, H / 2) * rounded_box(W, D, H, R_CORNER, R_TOP)
 shell -= Pos(0, D / 2, (H - T) / 2) * rounded_box(W - 2 * T, D - 2 * T, H - T, R_CORNER - T)
-# Figurenmulde, flach, Ø36
-shell -= Pos(0, FIG_Y, H - RECESS / 2) * Cylinder(BASE_D / 2 + 0.5, RECESS + 0.01)
 # Kreuz als Positionshilfe, Mitte = Antennenmitte
 for rot in (0, 90):
     shell -= (
-        Pos(0, FIG_Y, H - RECESS - CROSS_DEPTH / 2)
+        Pos(0, FIG_Y, H - CROSS_DEPTH / 2)
         * Rot(0, 0, rot)
         * Box(CROSS_LEN, CROSS_W, CROSS_DEPTH + 0.01)
     )
+# Magnet-Dom unter dem Kreuz, Tasche von unten offen
+lid_mag_top = H - LID_MAG_SKIN
+lid_mag_bottom = lid_mag_top - LID_MAG_POCKET[1]
+shell += Pos(0, FIG_Y, (lid_mag_bottom + Z_LID) / 2) * Cylinder(
+    LID_MAG_BOSS_D / 2, Z_LID - lid_mag_bottom
+)
+shell -= Pos(0, FIG_Y, (lid_mag_bottom + lid_mag_top) / 2 - 0.05) * Cylinder(
+    LID_MAG_POCKET[0] / 2, LID_MAG_POCKET[1] + 0.1
+)
 # Lautstärke-Löcher
 for sx in (-1, 1):
     shell -= Pos(sx * VOL_X, VOL_Y, H - T / 2) * Cylinder(HOLE_BTN / 2, T + 1)
@@ -279,9 +296,17 @@ else:
     )
 
 # --- Figur auf Sockel ------------------------------------------------------
-base_z = H - RECESS
+base_z = H
 base = Pos(0, FIG_Y, base_z + BASE_H / 2) * Cylinder(BASE_D / 2, BASE_H)
 base -= Pos(0, FIG_Y, base_z + STICKER_DEPTH / 2) * Cylinder(STICKER_D / 2, STICKER_DEPTH + 0.01)
+base_mag_z = base_z + BASE_H - BASE_MAG_TOP_SKIN - BASE_MAG_POCKET[1]
+base -= Pos(0, FIG_Y, base_mag_z + BASE_MAG_POCKET[1] / 2) * Cylinder(
+    BASE_MAG_POCKET[0] / 2, BASE_MAG_POCKET[1]
+)
+magnets = [
+    Pos(0, FIG_Y, base_mag_z + MAG_H / 2) * Cylinder(MAG_D / 2, MAG_H),
+    Pos(0, FIG_Y, lid_mag_top - LID_MAG_N * MAG_H / 2) * Cylinder(MAG_D / 2, LID_MAG_N * MAG_H),
+]
 sticker = Pos(0, FIG_Y, base_z + 0.15) * Cylinder(12.5, 0.3)
 figure = [
     Pos(0, FIG_Y, base_z + BASE_H + 11) * Cylinder(8, 22),
@@ -304,6 +329,7 @@ parts = {
     "cables": cables + [tie],
     "base": base,
     "sticker": sticker,
+    "magnets": magnets,
     "figure": figure,
 }
 
