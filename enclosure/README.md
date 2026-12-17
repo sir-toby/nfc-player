@@ -34,7 +34,7 @@ Measured by hand on the delivered parts, in mm.
   - Components ~3 high on the back.
   - On the front (SIM socket side) only in the electronics part. The antenna area (~55 × 58, the end away from the solder joint) is flat.
 - **Small holes, 3 per long side.** Measured from the edge with the solder joint: 13, 16 and 79.5.
-  - **Screws:** the holes at 13 and 79.5, centre to centre **66.5 lengthwise × 52.5 across** (2.75 from the edge).
+  - **Screws:** the holes at ~13 and ~79, centre to centre **66 lengthwise × 53 across**. Measured first as 66.5 × 52.5; test print 1 showed −0.5 / +0.5. In the model at 13.25 and 79.25 from the solder edge, 2.5 from the long edge.
   - **Locating pegs:** the holes at 16 (Ø ~1). The original housing had small plastic pegs there.
 - **Big holes:** Ø ~5, centre 6 from the short and 5 from the long edge. Unused.
 - **Solder joint** at the short edge: **~10 stiff**, then 6 cm of flexible cable to the Y splitter.
@@ -85,7 +85,7 @@ Measured by hand on the delivered parts, in mm.
 | Weight | Pocket on the bottom plate under the volume buttons, outside the antenna area: tray 64 × 38 outside, ~30 cm³ inside, closed by `gewicht_deckel` (glued). Steel washers or steel shot: ~150 g. Sand: only ~45 g. Box without weight: roughly 250–300 g (estimate) |
 | Volume buttons | On top in front of the figure, hole centres 45 apart |
 | Previous/next | In the side walls, level with the figure, below the PCB. Side tabs turned to front and back so they clear the PCB |
-| Button holes | 29.0 in the model. To be checked with test print 2 |
+| Button holes | 29.0 in the model, **too small**: test print 2 (28.6 / 29.0 / 29.4 in 3) took the button only just at 29.4, the latches did not pass. Round 2: 29.8 / 30.2 / 30.6 / 31.0, in 3 and in 2 |
 | Encoder | Flat on the bottom plate, centred under the PCB. Four pads and a corner frame, fixed with adhesive pads (its holes are irregular, so no screws) |
 | Opening | Bottom plate with 4× M3 countersunk screws (e.g. M3×8) in corner bosses |
 | Feet | 4 shallow recesses (Ø13 × 1) under the bottom plate for adhesive bumpers Ø12. Against sliding when the side buttons are pressed |
@@ -115,7 +115,8 @@ All STLs are already oriented for the bed, no supports needed.
 | File | What | Print |
 |---|---|---|
 | `test1_deckel_platine` | Lid section 66 × 91 with cross, magnet boss, 4 screw bosses, 2 pegs | first |
-| `test2_buttonloecher` | Holes 28.6 / 29.0 / 29.4 in 3 wall, sizes engraved | first |
+| `test2_buttonloecher` | Holes 29.8 / 30.2 / 30.6 / 31.0 in 3 wall (as the box), sizes engraved | first |
+| `test2b_buttonloecher_2mm` | The same holes in 2, in case the latches do not catch behind 3 | first |
 | `sockel` | Figure base Ø30 × 3 with a sealed magnet pocket | glue face down, **pause at 1.8** |
 | `gewicht_deckel` | Cover for the weight pocket | plate down |
 | `gehaeuse` | Walls + lid | lid face down |
@@ -150,7 +151,11 @@ When printing the box:
 3. A sticker straight on the lid, as under a big figure.
 4. Optional: a steel washer at the front next to the test piece, for a possible weight pocket.
 
-Done so far: the first test 1 (with the recess) showed the recess cannot be printed; Ø4 magnets on the antenna do not hurt reading.
+Done so far:
+- First test 1 (with the recess): the recess cannot be printed; Ø4 magnets on the antenna do not hurt reading.
+- Second test 1 (flat lid): screw pitch off by 0.5 each way, corrected to 66 × 53.
+- Test 2 round 1: holes up to 29.4 too small.
+- Bottom plate printed: fits, no change.
 
 **Test 2, buttons:** which hole holds a button firmly, with the latches catching behind the edge?
 

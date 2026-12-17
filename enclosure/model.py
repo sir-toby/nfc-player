@@ -58,14 +58,18 @@ ANT_L = 55.0
 FIG_Y = PCB_Y0 + ANT_L / 2  # Figurenmitte = Antennenmitte
 HOLE_D = 5.0  # große Löcher (ungenutzt)
 HOLES = [(sx * (PCB_W / 2 - 5), PCB_Y0 + dy) for sx in (-1, 1) for dy in (6, PCB_L - 6)]
-# Kleine Löcher, je 3 pro Seite. Schrauben (wie im Original) Mitte-Mitte gemessen:
-# 66,5 längs (13 und 79,5 von der Lötkante), 52,5 quer. 16 = Haltenase gegen Verrutschen.
-SCREW_PITCH_L, SCREW_PITCH_W = 66.5, 52.5
+# Kleine Löcher, je 3 pro Seite. Schrauben (wie im Original) Mitte-Mitte, nach Testdruck 1
+# korrigiert (gemessen war 66,5 x 52,5): 66 längs, 53 quer, längs um die alte Mitte
+# (13,25 und 79,25 von der Lötkante). 16 = Haltenase gegen Verrutschen.
+SCREW_PITCH_L, SCREW_PITCH_W = 66.0, 53.0
+SCREW_EDGE = 13.25  # vordere Schraube: Abstand von der Lötkante
 SCREW_D, SCREW_L, SCREW_HEAD = 2.0, 4.5, 3.0  # Blechschraube aus dem Originalgehäuse
 SCREW_HOLE_D = 2.0  # Loch in der Platine (Darstellung)
 SCREW_PILOT = 1.6  # Kernloch im Dom
 SCREW_HOLES = [
-    (sx * SCREW_PITCH_W / 2, PCB_Y0 + PCB_L - d) for sx in (-1, 1) for d in (13, 13 + SCREW_PITCH_L)
+    (sx * SCREW_PITCH_W / 2, PCB_Y0 + PCB_L - d)
+    for sx in (-1, 1)
+    for d in (SCREW_EDGE, SCREW_EDGE + SCREW_PITCH_L)
 ]
 PEG_D = 1.0
 PEG_HOLES = [(sx * SCREW_PITCH_W / 2, PCB_Y0 + PCB_L - 16) for sx in (-1, 1)]

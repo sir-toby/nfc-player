@@ -39,12 +39,23 @@ cut = Pos(0, m.PCB_Y0 + m.PCB_L / 2, m.H - 15) * Box(m.PCB_W + 8, m.PCB_L + 1, 3
 test_lid = m.shell & cut
 save("test1_deckel_platine", to_bed(test_lid, flip=True))
 
-# --- Test 2: Button-Löcher in 3 mm Wand -------------------------------------
-HOLES = (28.6, 29.0, 29.4)
-strip = Box(3 * 40 + 6, 44, m.T)
-for i, d in enumerate(HOLES):
-    x = (i - 1) * 40
-    strip -= Pos(x, 2, 0) * Cylinder(d / 2, m.T + 1)
-    label = Text(f"{d:.1f}".replace(".", ","), font_size=5, align=(Align.CENTER, Align.CENTER))
-    strip -= Pos(x, -18.5, m.T / 2 - 0.6) * extrude(label, amount=1)  # 0,6 mm tief graviert
-save("test2_buttonloecher", to_bed(strip))
+# --- Test 2: Button-Löcher ------------------------------------------------
+# Runde 1 (28,6 / 29,0 / 29,4 in 3 mm) war zu klein: 29,4 nimmt den Knopf knapp auf,
+# die Rastnasen gehen nicht durch. Runde 2: größere Löcher, einmal in 3 mm (Wand wie
+# im Gehäuse) und einmal in 2 mm, falls die Rastnasen hinter 3 mm nicht greifen.
+HOLES = (29.8, 30.2, 30.6, 31.0)
+
+
+def hole_strip(thickness):
+    n = len(HOLES)
+    strip = Box(n * 40 + 6, 44, thickness)
+    for i, d in enumerate(HOLES):
+        x = (i - (n - 1) / 2) * 40
+        strip -= Pos(x, 2, 0) * Cylinder(d / 2, thickness + 1)
+        label = Text(f"{d:.1f}".replace(".", ","), font_size=5, align=(Align.CENTER, Align.CENTER))
+        strip -= Pos(x, -18.5, thickness / 2 - 0.6) * extrude(label, amount=1)  # 0,6 tief
+    return strip
+
+
+save("test2_buttonloecher", to_bed(hole_strip(m.T)))
+save("test2b_buttonloecher_2mm", to_bed(hole_strip(2.0)))
