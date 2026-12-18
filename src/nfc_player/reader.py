@@ -57,6 +57,21 @@ class _TagLike(Protocol):
     reader: str
 
 
+class _Connection(Protocol):
+    def connect(self, mode: int = ...) -> None: ...
+    def disconnect(self) -> None: ...
+    def transmit(self, command: list[int]) -> tuple[list[int], int, int]: ...
+    def control(self, code: int, command: list[int]) -> list[int]: ...
+
+
+class _Connectable(Protocol):
+    def createConnection(self) -> _Connection: ...
+
+
+class _Tag(_TagLike, _Connectable, Protocol):
+    pass
+
+
 def is_contactless(reader_name: str) -> bool:
     """Figures lie in the NFC field; the reader's SAM (contact chip) slot never holds one."""
     return "SAM" not in reader_name
@@ -140,7 +155,7 @@ class ReaderTracker:
             self._emit(ReaderStatus(self.present))
 
 
-def _read_uid(tag: Any) -> str:
+def _read_uid(tag: _Tag) -> str:
     connection = tag.createConnection()
     connection.connect()
     try:
@@ -150,7 +165,7 @@ def _read_uid(tag: Any) -> str:
     return uid_from_response(data, sw1, sw2)
 
 
-def _buzzer_off(reader: Any) -> None:
+def _buzzer_off(reader: _Connectable) -> None:
     from smartcard.scard import SCARD_CTL_CODE, SCARD_SHARE_DIRECT
 
     connection = reader.createConnection()
@@ -181,12 +196,14 @@ class Reader:
 
         readers, tags = self._readers, self._tags
 
-        class _Readers(ReaderObserver):
-            def update(self, observable: Any, handlers: Any) -> None:
+        class _Readers(ReaderObserver):  # type: ignore[misc]
+            def update(
+                self, observable: object, handlers: tuple[list[_Connectable], list[_Connectable]]
+            ) -> None:
                 readers.update(*handlers)
 
-        class _Tags(CardObserver):
-            def update(self, observable: Any, handlers: Any) -> None:
+        class _Tags(CardObserver):  # type: ignore[misc]
+            def update(self, observable: object, handlers: tuple[list[_Tag], list[_Tag]]) -> None:
                 tags.update(*handlers)
 
         # Readers first, so the buzzer is off before the first tag is seen.

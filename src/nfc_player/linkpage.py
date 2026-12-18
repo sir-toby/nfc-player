@@ -378,7 +378,7 @@ def _detection(detection: Detection) -> dict[str, Any]:
 _USERINFO = re.compile(r"(://)[^/@\s]+@")
 
 
-def scrub(value: Any) -> Any:
+def scrub(value: object) -> object:
     """Drop `user:password@` from any URL-like string: a radio stream URL may carry one.
 
     The MA token never gets here (the page reads only the queue and tags.yaml); this guards

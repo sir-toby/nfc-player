@@ -12,7 +12,7 @@ import math
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING
 
 from aiohttp import ClientSession
 from music_assistant_client import MusicAssistantClient
@@ -26,6 +26,11 @@ from music_assistant_models.enums import (
 from music_assistant_models.errors import AuthenticationFailed
 
 from .state import Position
+
+if TYPE_CHECKING:
+    from music_assistant_models.media_items import MediaItemChapter
+    from music_assistant_models.player_queue import PlayerQueue
+    from music_assistant_models.queue_item import QueueItem
 
 log = logging.getLogger(__name__)
 
@@ -53,7 +58,7 @@ class QueueChanged:
     moved on (to content started in the MA app, say), and what it played before is gone.
     """
 
-    uris: frozenset[str]  # what the queue is filled from, see `_uris`
+    uris: frozenset[str | None]  # what the queue is filled from, see `_uris`
     playing: bool
     ended: bool  # ran to its end with repeat off
     position: Position | None  # Position(0, 0) once ended, as `MusicAssistant.position`
@@ -62,7 +67,7 @@ class QueueChanged:
         return uri in self.uris
 
 
-ClientFactory = Callable[[str, ClientSession | None, str], Any]
+ClientFactory = Callable[[str, ClientSession | None, str], MusicAssistantClient]
 
 
 class MusicAssistant:
@@ -83,7 +88,7 @@ class MusicAssistant:
         self._clock = clock
         self._wall_clock = wall_clock
         self._on_queue_change = on_queue_change
-        self._client: Any = None
+        self._client: MusicAssistantClient | None = None
         self._down_since: float | None = clock()
         self._connected = asyncio.Event()
 
@@ -138,7 +143,7 @@ class MusicAssistant:
                 self.player_id, start.index, seek_position=int(start.elapsed)
             )
 
-    async def _prepare(self, client: Any, repeat: bool | None) -> None:
+    async def _prepare(self, client: MusicAssistantClient, repeat: bool | None) -> None:
         """Queue settings before the content goes in; only what differs from the cached queue."""
         queues = client.player_queues
         queue = queues.get(self.player_id)
@@ -179,7 +184,7 @@ class MusicAssistant:
             return
         item = queue.current_item
         kind = MediaType.UNKNOWN if item is None else item.media_type
-        if kind not in (MediaType.TRACK, MediaType.AUDIOBOOK):
+        if item is None or kind not in (MediaType.TRACK, MediaType.AUDIOBOOK):
             log.info("%s: %s plays, not a track or audiobook, ignored", direction, kind.value)
             return
         position = self._position(queue)
@@ -193,14 +198,16 @@ class MusicAssistant:
         log.info("%s: item %d -> %d", direction, position.index, index)
         await client.player_queues.play_index(self.player_id, index, seek_position=0)
 
-    async def _skip_chapter(self, client: Any, item: Any, elapsed: float, forward: bool) -> None:
+    async def _skip_chapter(
+        self, client: MusicAssistantClient, item: "QueueItem", elapsed: float, forward: bool
+    ) -> None:
         direction = "next" if forward else "previous"
         chapters = _chapters(item)
         target = chapter_seek(elapsed, chapters, item.duration, forward)
+        if target is None:
+            log.info("%s: no chapters, ±5 min would pass the end, ignored", direction)
+            return
         if not chapters:
-            if target is None:
-                log.info("%s: no chapters, ±5 min would pass the end, ignored", direction)
-                return
             log.info("%s: no chapters, ±5 min: %d s -> %d s", direction, elapsed, target)
         else:
             log.info(
@@ -231,7 +238,7 @@ class MusicAssistant:
             return None
         return self._position(queue)
 
-    def _position(self, queue: Any) -> Position | None:
+    def _position(self, queue: "PlayerQueue") -> Position | None:
         if queue.current_index is None:
             return None
         if queue.ended:
@@ -248,16 +255,16 @@ class MusicAssistant:
 
     # Read-only views for the link page (detect.py)
 
-    def cached_queue(self) -> Any:
+    def cached_queue(self) -> "PlayerQueue | None":
         """The target `PlayerQueue` from the client's cache (items only as a count), or None."""
         return self._require_client().player_queues.get(self.player_id)
 
-    async def fetch_queue_items(self, limit: int) -> list[Any]:
+    async def fetch_queue_items(self, limit: int) -> "list[QueueItem]":
         """The target queue's first `limit` `QueueItem`s, fetched from MA (not cached)."""
         client = self._require_client()
         return await client.player_queues.get_queue_items(self.player_id, limit=limit)
 
-    def _queue_changed(self, client: Any) -> None:
+    def _queue_changed(self, client: MusicAssistantClient) -> None:
         """Hand the target queue's current state to `on_queue_change`.
 
         Called for the client's queue events. The client updates its queue cache in a listener
@@ -278,7 +285,7 @@ class MusicAssistant:
             )
         )
 
-    def _require_client(self) -> Any:
+    def _require_client(self) -> MusicAssistantClient:
         if self._client is None:
             raise NotConnectedError("not connected to Music Assistant")
         return self._client
@@ -353,7 +360,7 @@ def skip_index(position: Position, items: int, forward: bool) -> int:
 
 
 def chapter_seek(
-    elapsed: float, chapters: Sequence[Any], duration: float | None, forward: bool
+    elapsed: float, chapters: "Sequence[MediaItemChapter]", duration: float | None, forward: bool
 ) -> float | None:
     """The second in an audiobook next/previous seeks to, from `elapsed` seconds into it.
 
@@ -380,13 +387,13 @@ def chapter_seek(
     return starts[current - 1]
 
 
-def _chapter_at(elapsed: float, chapters: Sequence[Any]) -> int:
+def _chapter_at(elapsed: float, chapters: "Sequence[MediaItemChapter]") -> int:
     """Index (0-based, by start) of the chapter `elapsed` is in; before the first: 0."""
     starts = sorted(chapter.start for chapter in chapters)
     return max(0, bisect.bisect_right(starts, elapsed) - 1)
 
 
-def _chapters(item: Any) -> list[Any]:
+def _chapters(item: "QueueItem") -> "list[MediaItemChapter]":
     """The current queue item's chapters from its media item's metadata; [] if it has none.
 
     The media item may be an `ItemMapping`, which carries no metadata.
@@ -395,12 +402,12 @@ def _chapters(item: Any) -> list[Any]:
     return list(getattr(metadata, "chapters", None) or [])
 
 
-def _schema(client: Any) -> int:
+def _schema(client: MusicAssistantClient) -> int:
     info = client.server_info
     return 0 if info is None else info.schema_version
 
 
-def _uris(queue: Any) -> set[str]:
+def _uris(queue: "PlayerQueue") -> set[str | None]:
     """What the queue is filled from: its sources, the current item and its album/playlist."""
     uris = {source.uri for source in queue.sources}
     if (item := queue.current_item) is not None:
@@ -411,6 +418,6 @@ def _uris(queue: Any) -> set[str]:
     return uris
 
 
-def _plays(queue: Any, uri: str) -> bool:
+def _plays(queue: "PlayerQueue", uri: str) -> bool:
     """Whether the queue is (still) filled from `uri`."""
     return uri in _uris(queue)
