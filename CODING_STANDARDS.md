@@ -13,7 +13,7 @@ Allowed, because a tool reads them:
 
 Not allowed: commented-out code (ruff `ERA`), `TODO`/`FIXME` (ruff `FIX`, open an issue instead), comments that retell a line, section headings inside a file.
 
-Existing comments and docstrings go when a file is changed anyway, not in a sweep.
+Existing comments and docstrings go when the code around them is rewritten anyway, not in a sweep and not because something else in the file changed.
 
 ## Checks before every push
 
