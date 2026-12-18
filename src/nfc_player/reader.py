@@ -11,7 +11,7 @@ pyscard is imported lazily, so the rest of the service and its tests run without
 import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Protocol
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +72,10 @@ class _Tag(_TagLike, _Connectable, Protocol):
     pass
 
 
+class _Monitor(Protocol):
+    def deleteObserver(self, observer: object) -> None: ...
+
+
 def is_contactless(reader_name: str) -> bool:
     """Figures lie in the NFC field; the reader's SAM (contact chip) slot never holds one."""
     return "SAM" not in reader_name
@@ -103,12 +107,12 @@ class TagTracker:
     is read once on arrival and remembered per reader for the removal.
     """
 
-    def __init__(self, read_uid: Callable[[Any], str], emit: Emit) -> None:
+    def __init__(self, read_uid: Callable[[_Tag], str], emit: Emit) -> None:
         self._read_uid = read_uid
         self._emit = emit
         self._uids: dict[str, str] = {}
 
-    def update(self, added: Iterable[_TagLike], removed: Iterable[_TagLike]) -> None:
+    def update(self, added: Iterable[_Tag], removed: Iterable[_TagLike]) -> None:
         # Removals first: a swap within one poll then reads as off + on, in that order.
         for tag in removed:
             uid = self._uids.pop(tag.reader, None)
@@ -129,7 +133,7 @@ class TagTracker:
 class ReaderTracker:
     """Keeps the set of connected readers and switches the buzzer off on each new one."""
 
-    def __init__(self, buzzer_off: Callable[[Any], None], emit: Emit) -> None:
+    def __init__(self, buzzer_off: Callable[[_Connectable], None], emit: Emit) -> None:
         self._buzzer_off = buzzer_off
         self._emit = emit
         self._names: set[str] = set()
@@ -138,7 +142,7 @@ class ReaderTracker:
     def present(self) -> bool:
         return bool(self._names)
 
-    def update(self, added: Iterable[Any], removed: Iterable[Any]) -> None:
+    def update(self, added: Iterable[_Connectable], removed: Iterable[object]) -> None:
         before = self.present
         for reader in removed:
             self._names.discard(str(reader))
@@ -184,7 +188,7 @@ class Reader:
     def __init__(self, emit: Emit) -> None:
         self._tags = TagTracker(_read_uid, emit)
         self._readers = ReaderTracker(_buzzer_off, emit)
-        self._monitors: list[tuple[Any, Any]] = []
+        self._monitors: list[tuple[_Monitor, object]] = []
 
     @property
     def present(self) -> bool:

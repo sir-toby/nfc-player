@@ -44,7 +44,8 @@ class Actions(Protocol):
 def open_device(path: str) -> Device:
     from evdev import InputDevice
 
-    return InputDevice(path)
+    device: Device = InputDevice(path)
+    return device
 
 
 class Buttons:

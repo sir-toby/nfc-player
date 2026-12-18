@@ -22,7 +22,16 @@ from urllib.parse import urlsplit
 
 from aiohttp import BodyPartReader, web
 
-from .detect import NOT_CONNECTED, Detection, Linkable, QueueSource, Refused, detect, read_queue
+from .detect import (
+    NOT_CONNECTED,
+    Detection,
+    Linkable,
+    QueueSnapshot,
+    QueueSource,
+    Refused,
+    detect,
+    read_queue,
+)
 from .music import NotConnectedError
 from .reader import Event, ReaderStatus, TagOff, TagOn
 from .tags import Tag, TagsError, TagStore, normalize_uid
@@ -86,7 +95,7 @@ def add_link_page(
     lock = asyncio.Lock()
     voice_on = voice is not None and voice.enabled
 
-    async def current() -> tuple[Any, Detection]:
+    async def current() -> tuple[QueueSnapshot | None, Detection]:
         if not music.connected:
             return None, Refused(NOT_CONNECTED)
         try:
@@ -120,7 +129,7 @@ def add_link_page(
             raise BadRequest(
                 409, f"Figur {uid} liegt nicht (mehr) auf der Box. Lege sie noch einmal auf."
             )
-        _, detection = await current()
+        _queue, detection = await current()
         if isinstance(detection, Refused):
             raise BadRequest(409, detection.reason)
         tag = tags.link(uid, detection.type, detection.uri, detection.name, label)

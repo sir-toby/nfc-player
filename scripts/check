@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+[[ -d .venv/bin ]] && PATH="$PWD/.venv/bin:$PATH"
 ruff format --check .
 ruff check .
 mypy
