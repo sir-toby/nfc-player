@@ -18,9 +18,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -e ".[dev]"
-      - run: ruff check .
-      - run: ruff format --check .
-      - run: pytest
+      - run: ./scripts/check
 
   # Builds on every event. A push to main publishes :latest + :<sha>; a tag vX.Y.Z publishes
   # :X.Y.Z. Pull requests only build.

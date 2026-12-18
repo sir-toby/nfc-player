@@ -220,8 +220,11 @@ services:
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
-.venv/bin/pytest && .venv/bin/ruff check . && .venv/bin/ruff format --check .
+git config core.hooksPath .githooks
+PATH=.venv/bin:$PATH scripts/check
 ```
+
+`scripts/check` runs format, lint, type check and tests; CI and the pre-push hook run the same script. The rules are in [`CODING_STANDARDS.md`](CODING_STANDARDS.md).
 
 pyscard and evdev are not needed for the tests: `reader.py` imports pyscard only in `Reader.start()`, `buttons.py` imports evdev only to open the real device.
 
