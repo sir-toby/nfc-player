@@ -1,15 +1,10 @@
 """NFC-Player-Gehäuse, Konzeptmodell (build123d).
 
 Koordinaten in mm: X = Breite (links/rechts), Y = Tiefe (0 = Vorderkante),
-Z = Höhe (0 = Unterkante). Exportiert jedes Teil als STL nach out/ (v1) bzw. out/v2/
+Z = Höhe (0 = Unterkante). Exportiert jedes Teil als STL nach out/
 (nur für die Renderbilder; Druckdateien macht export_print.py).
-
-Varianten (Umgebungsvariable VARIANT):
-  v1  Y-Stück frei, Kabelbinder-Pfosten am Deckel
-  v2  Y-Stück in einer Rinne auf der Bodenplatte, direkt vor dem Kabelschlitz
 """
 
-import os
 from pathlib import Path
 
 from build123d import (
@@ -27,8 +22,7 @@ from build123d import (
     fillet,
 )
 
-VARIANT = os.environ.get("VARIANT", "v1")
-OUT = Path(__file__).parent / "out" / ("" if VARIANT == "v1" else VARIANT)
+OUT = Path(__file__).parent / "out"
 OUT.mkdir(parents=True, exist_ok=True)
 
 # --- Hauptmaße ---------------------------------------------------------------
@@ -36,11 +30,23 @@ W, D, H = 94.0, 148.0, 48.0
 T = 3.0  # Wand, Deckel, Boden
 R_CORNER = 10.0  # senkrechte Kanten
 R_TOP = 4.0  # obere Kanten
-RECESS = 0.5  # Figurenmulde
+# Figurenplatz: Deckel oben flach (eine Mulde lässt sich mit der Oberseite auf dem
+# Bett nicht drucken), nur ein eingraviertes Kreuz. Zentriert wird mit Magneten.
 CROSS_LEN, CROSS_W, CROSS_DEPTH = 26.0, 1.6, 0.4
-# Figurensockel: Sticker Ø25 in Mulde Ø27 (Kleber-Toleranz), Rand 1,5
+# Magnete Ø10 x 1. Deckel: 2 gestapelt (wirkt wie Ø10 x 2), von unten in einen flachen
+# Dom geklebt, LID_MAG_SKIN Deckel darüber. Haltekraft simuliert (magpylib, N38) ~250 g
+# bei 1 mm; mehr Haut = weniger Kraft (1,5 mm ~200 g).
+MAG_D, MAG_H = 10.0, 1.0
+LID_MAG_N, LID_MAG_SKIN, LID_MAG_BOSS_D = 2, 1.0, 14.0
+LID_MAG_POCKET = (MAG_D + 0.2, LID_MAG_N * MAG_H + 0.1)
+# Figurensockel: Sticker Ø25 in Mulde Ø27 (Kleber-Toleranz), Rand 1,5. Darüber ein
+# Magnet, beim Druck eingeschlossen. Schichten von oben (Druckrichtung, Oberseite
+# auf dem Bett): 0,6 Haut | 1,2 Magnettasche | 0,6 Boden | 0,6 Sticker-Mulde.
 BASE_D, BASE_H = 30.0, 3.0
-STICKER_D, STICKER_DEPTH = 27.0, 0.5
+STICKER_D, STICKER_DEPTH = 27.0, 0.6
+BASE_MAG_POCKET = (MAG_D + 0.3, 1.2)
+BASE_MAG_TOP_SKIN = 0.6
+BASE_PAUSE_Z = BASE_MAG_TOP_SKIN + BASE_MAG_POCKET[1]  # Druckpause: Magnet einlegen
 Z_LID = H - T  # Unterseite Deckel
 
 # Leser-Platine: längs, Antenne vorne
@@ -52,14 +58,18 @@ ANT_L = 55.0
 FIG_Y = PCB_Y0 + ANT_L / 2  # Figurenmitte = Antennenmitte
 HOLE_D = 5.0  # große Löcher (ungenutzt)
 HOLES = [(sx * (PCB_W / 2 - 5), PCB_Y0 + dy) for sx in (-1, 1) for dy in (6, PCB_L - 6)]
-# Kleine Löcher, je 3 pro Seite. Schrauben (wie im Original) Mitte-Mitte gemessen:
-# 66,5 längs (13 und 79,5 von der Lötkante), 52,5 quer. 16 = Haltenase gegen Verrutschen.
-SCREW_PITCH_L, SCREW_PITCH_W = 66.5, 52.5
+# Kleine Löcher, je 3 pro Seite. Schrauben (wie im Original) Mitte-Mitte, nach Testdruck 1
+# korrigiert (gemessen war 66,5 x 52,5): 66 längs, 53 quer, längs um die alte Mitte
+# (13,25 und 79,25 von der Lötkante). 16 = Haltenase gegen Verrutschen.
+SCREW_PITCH_L, SCREW_PITCH_W = 66.0, 53.0
+SCREW_EDGE = 13.25  # vordere Schraube: Abstand von der Lötkante
 SCREW_D, SCREW_L, SCREW_HEAD = 2.0, 4.5, 3.0  # Blechschraube aus dem Originalgehäuse
 SCREW_HOLE_D = 2.0  # Loch in der Platine (Darstellung)
-SCREW_PILOT = 1.6  # Kernloch im Dom
+SCREW_PILOT = 1.8  # Kernloch im Dom (1,6 war nach dem Druck zu eng)
 SCREW_HOLES = [
-    (sx * SCREW_PITCH_W / 2, PCB_Y0 + PCB_L - d) for sx in (-1, 1) for d in (13, 13 + SCREW_PITCH_L)
+    (sx * SCREW_PITCH_W / 2, PCB_Y0 + PCB_L - d)
+    for sx in (-1, 1)
+    for d in (SCREW_EDGE, SCREW_EDGE + SCREW_PITCH_L)
 ]
 PEG_D = 1.0
 PEG_HOLES = [(sx * SCREW_PITCH_W / 2, PCB_Y0 + PCB_L - 16) for sx in (-1, 1)]
@@ -116,15 +126,23 @@ def rounded_box(w, d, h, r_vert, r_top=0.0):
 
 shell = Pos(0, D / 2, H / 2) * rounded_box(W, D, H, R_CORNER, R_TOP)
 shell -= Pos(0, D / 2, (H - T) / 2) * rounded_box(W - 2 * T, D - 2 * T, H - T, R_CORNER - T)
-# Figurenmulde, flach, Ø36
-shell -= Pos(0, FIG_Y, H - RECESS / 2) * Cylinder(BASE_D / 2 + 0.5, RECESS + 0.01)
 # Kreuz als Positionshilfe, Mitte = Antennenmitte
 for rot in (0, 90):
     shell -= (
-        Pos(0, FIG_Y, H - RECESS - CROSS_DEPTH / 2)
+        Pos(0, FIG_Y, H - CROSS_DEPTH / 2)
         * Rot(0, 0, rot)
         * Box(CROSS_LEN, CROSS_W, CROSS_DEPTH + 0.01)
     )
+# Magnet-Dom unter dem Kreuz, Tasche von unten offen
+lid_mag_top = H - LID_MAG_SKIN
+lid_mag_bottom = lid_mag_top - LID_MAG_POCKET[1]
+lid_boss_bottom = min(lid_mag_bottom, Z_LID) - 0.9  # Wand rund um die Tasche zum Kleben
+shell += Pos(0, FIG_Y, (lid_boss_bottom + Z_LID) / 2) * Cylinder(
+    LID_MAG_BOSS_D / 2, Z_LID - lid_boss_bottom
+)
+shell -= Pos(0, FIG_Y, (lid_boss_bottom + lid_mag_top) / 2 - 0.05) * Cylinder(
+    LID_MAG_POCKET[0] / 2, lid_mag_top - lid_boss_bottom + 0.1
+)
 # Lautstärke-Löcher
 for sx in (-1, 1):
     shell -= Pos(sx * VOL_X, VOL_Y, H - T / 2) * Cylinder(HOLE_BTN / 2, T + 1)
@@ -148,13 +166,8 @@ for sx in (-1, 1):
     for y in (T + 6, D - T - 6):
         shell += Pos(sx * (W / 2 - T - 6), y, (Z_LID + T) / 2) * Cylinder(4.5, Z_LID - T)
         shell -= Pos(sx * (W / 2 - T - 6), y, (Z_LID + T) / 2 - 1) * Cylinder(1.25, Z_LID - T)
-# Kabel-Pfosten und Kabelauslass hinten rechts
-POST = (18.0, D - T - 7)  # Pfosten: 3 mm neben der Lötstelle, weg vom Eck-Dom
-SLOT_X = (
-    28.0 if VARIANT == "v1" else 26.0
-)  # Kabelschlitz: Luft zum Eck-Dom (v2: Rinne braucht Platz)
-if VARIANT == "v1":
-    shell += Pos(POST[0], POST[1], (Z_LID + 15) / 2) * Cylinder(3, Z_LID - 15)
+# Kabelauslass hinten rechts, vor ihm die Rinne für das Y-Stück (Bodenplatte)
+SLOT_X = 26.0  # Luft zum Eck-Dom
 # Kabelschlitz von unten offen (Kabel einlegen, Bodenplatte schließt ihn)
 CABLE_D = 5.5
 shell -= Pos(SLOT_X, D - T / 2, 14 / 2) * Box(CABLE_D, T + 1, 14)
@@ -184,28 +197,52 @@ FEET = [(sx * 33, y) for sx in (-1, 1) for y in (22, D - 22)]
 for x, y in FEET:
     bottom -= Pos(x, y, FOOT_DEPTH / 2) * Cylinder(FOOT_D / 2, FOOT_DEPTH + 0.01)
 
-# v2: Rinne für das Y-Stück (35 x 13 x 7), hochkant, Kabelende zum Schlitz.
+# Gewichtstasche vorne unter den Lautstärke-Buttons (außerhalb der Antennenfläche):
+# offene Wanne auf der Bodenplatte, Deckel als eigenes Teil (einkleben).
+# Platz: Eck-Dome ab x = 33,5; Buttons mit Kontakten bis z = 23.
+WEIGHT_X, WEIGHT_Y0, WEIGHT_Y1, WEIGHT_TOP = 32.0, T + 1.0, PCB_Y0 - 1.0, 19.0
+WEIGHT_WALL, WEIGHT_COVER_T = 1.6, 1.6
+w_len = WEIGHT_Y1 - WEIGHT_Y0
+w_mid = (WEIGHT_Y0 + WEIGHT_Y1) / 2
+tray = Pos(0, w_mid, (T + WEIGHT_TOP) / 2) * Box(2 * WEIGHT_X, w_len, WEIGHT_TOP - T)
+tray -= Pos(0, w_mid, (T + WEIGHT_TOP) / 2 + 0.01) * Box(
+    2 * WEIGHT_X - 2 * WEIGHT_WALL, w_len - 2 * WEIGHT_WALL, WEIGHT_TOP - T
+)
+bottom += tray
+# Deckel: Platte auf den Wänden, Steg 2 mm tief in die Wanne (0,3 Spiel)
+w_in = (2 * WEIGHT_X - 2 * WEIGHT_WALL - 0.6, w_len - 2 * WEIGHT_WALL - 0.6)
+weight_cover = Pos(0, w_mid, WEIGHT_TOP + WEIGHT_COVER_T / 2) * Box(
+    2 * WEIGHT_X, w_len, WEIGHT_COVER_T
+)
+weight_cover += Pos(0, w_mid, WEIGHT_TOP - 1) * (
+    Box(w_in[0], w_in[1], 2) - Box(w_in[0] - 2.4, w_in[1] - 2.4, 2.1)
+)
+WEIGHT_VOLUME = (2 * WEIGHT_X - 2 * WEIGHT_WALL) * (w_len - 2 * WEIGHT_WALL) * (WEIGHT_TOP - T - 2)
+weight = Pos(0, w_mid, T + (WEIGHT_TOP - T - 2) / 2) * Box(
+    2 * WEIGHT_X - 2 * WEIGHT_WALL - 1, w_len - 2 * WEIGHT_WALL - 1, WEIGHT_TOP - T - 2
+)
+
+# Rinne für das Y-Stück (35 x 13 x 7), hochkant, Kabelende zum Schlitz.
 # Ein Anschlag hinten nimmt den Zug am Pi-Kabel auf, ein Kabelbinder hält es fest.
 YP_L, YP_H, YP_W = 35.0, 13.0, 7.0
 YP_Y1 = D - T - 9  # hinteres Ende (Kabelabgang), davor Platz für die Tülle
 YP_Y0 = YP_Y1 - YP_L
 YP_Z0 = T
 TIE_Y = (YP_Y0 + 5, YP_Y0 + 15)  # Abstand zu den Fuß-Mulden
-if VARIANT == "v2":
-    ch_in, wall, ch_h = YP_W + 0.6, 1.6, 10.0
-    y_in0, y_in1 = YP_Y0 - 1, YP_Y1 + 1  # Innenraum, 1 mm Spiel an beiden Enden
-    y_out1 = y_in1 + wall  # Rückseite des Anschlags
-    rinne = Pos(SLOT_X, (y_in0 + y_out1) / 2, T + ch_h / 2) * Box(
-        ch_in + 2 * wall, y_out1 - y_in0, ch_h
-    )
-    rinne -= Pos(SLOT_X, (y_in0 - 1 + y_in1) / 2, T + ch_h / 2 + 0.01) * Box(
-        ch_in, y_in1 - y_in0 + 1, ch_h
-    )  # vorne offen
-    # Kerbe für das Kabel durch den Anschlag, von 1 mm über dem Boden bis oben offen
-    rinne -= Pos(SLOT_X, (y_in1 + y_out1) / 2, T + 1 + ch_h / 2) * Box(CABLE_D, wall + 2, ch_h)
-    bottom += rinne
-    for y in TIE_Y:  # Kabelbinder: Nut unter dem Y-Stück, Durchlass in den Wänden
-        bottom -= Pos(SLOT_X, y, T) * Box(ch_in + 2 * wall + 1, 4, 3)
+ch_in, wall, ch_h = YP_W + 0.6, 1.6, 10.0
+y_in0, y_in1 = YP_Y0 - 1, YP_Y1 + 1  # Innenraum, 1 mm Spiel an beiden Enden
+y_out1 = y_in1 + wall  # Rückseite des Anschlags
+rinne = Pos(SLOT_X, (y_in0 + y_out1) / 2, T + ch_h / 2) * Box(
+    ch_in + 2 * wall, y_out1 - y_in0, ch_h
+)
+rinne -= Pos(SLOT_X, (y_in0 - 1 + y_in1) / 2, T + ch_h / 2 + 0.01) * Box(
+    ch_in, y_in1 - y_in0 + 1, ch_h
+)  # vorne offen
+# Kerbe für das Kabel durch den Anschlag, von 1 mm über dem Boden bis oben offen
+rinne -= Pos(SLOT_X, (y_in1 + y_out1) / 2, T + 1 + ch_h / 2) * Box(CABLE_D, wall + 2, ch_h)
+bottom += rinne
+for y in TIE_Y:  # Kabelbinder: Nut unter dem Y-Stück, Durchlass in den Wänden
+    bottom -= Pos(SLOT_X, y, T) * Box(ch_in + 2 * wall + 1, 4, 3)
 
 # --- Leser-Platine ---------------------------------------------------------
 pcb = Pos(0, PCB_Y0 + PCB_L / 2, PCB_Z + PCB_T / 2) * Box(PCB_W, PCB_L, PCB_T)
@@ -247,41 +284,35 @@ for sx in (-1, 1):
     btn_contacts += c
 
 # --- Kabel -----------------------------------------------------------------
-J = (POST[0] - 2, POST[1] - 4, 20)  # Y-Verzweigung am Pfosten
 s0 = (8, PCB_Y0 + PCB_L + 10, PCB_Z + 1)
-if VARIANT == "v2":
-    zc = YP_Z0 + YP_H / 2
-    front = (SLOT_X, YP_Y0 - 3, zc)
-    cables = [
-        Pos(SLOT_X, (YP_Y0 + YP_Y1) / 2, zc) * Box(YP_W, YP_L, YP_H),  # Y-Stück
-        seg(s0, (14, D - T - 4, 34), 2),
-        seg((14, D - T - 4, 34), (18, YP_Y0 - 10, 20), 2),
-        seg((18, YP_Y0 - 10, 20), front, 2),  # zum Leser
-        seg(front, (12, ENC_Y + ENC_L / 2 + 4, 12), 1.8),  # zum Encoder
-        seg((12, ENC_Y + ENC_L / 2 + 4, 12), (6, ENC_Y + ENC_L / 2 - 4, ENC_Z + 4), 1.8),
-        seg((SLOT_X, YP_Y1, zc), (SLOT_X, D - T - 2, 11), 2.5),
-        seg((SLOT_X, D - T - 2, 11), (SLOT_X, D + 25, 11), 2.5),  # zum Pi
-    ]
-    tie = Pos(SLOT_X, TIE_Y[1], zc) * Box(YP_W + 3, 2.5, YP_H + 3) - Pos(
-        SLOT_X, TIE_Y[1], zc
-    ) * Box(YP_W + 1, 3, YP_H + 1)
-else:
-    cables = [
-        seg(s0, (14, D - T - 4, 34), 2),
-        seg((14, D - T - 4, 34), J, 2),  # zum Leser
-        seg(J, (SLOT_X, D - T - 2, 14), 2.5),
-        seg((SLOT_X, D - T - 2, 14), (SLOT_X, D + 25, 14), 2.5),
-        seg(J, (12, ENC_Y + ENC_L / 2 + 4, 12), 1.8),  # zum Encoder
-        seg((12, ENC_Y + ENC_L / 2 + 4, 12), (6, ENC_Y + ENC_L / 2 - 4, ENC_Z + 4), 1.8),
-    ]
-    tie = Pos(POST[0], POST[1], 20) * Cylinder(4.2, 2.5) - Pos(POST[0], POST[1], 20) * Cylinder(
-        3.2, 3
-    )
+zc = YP_Z0 + YP_H / 2
+front = (SLOT_X, YP_Y0 - 3, zc)
+cables = [
+    Pos(SLOT_X, (YP_Y0 + YP_Y1) / 2, zc) * Box(YP_W, YP_L, YP_H),  # Y-Stück
+    seg(s0, (14, D - T - 4, 34), 2),
+    seg((14, D - T - 4, 34), (18, YP_Y0 - 10, 20), 2),
+    seg((18, YP_Y0 - 10, 20), front, 2),  # zum Leser
+    seg(front, (12, ENC_Y + ENC_L / 2 + 4, 12), 1.8),  # zum Encoder
+    seg((12, ENC_Y + ENC_L / 2 + 4, 12), (6, ENC_Y + ENC_L / 2 - 4, ENC_Z + 4), 1.8),
+    seg((SLOT_X, YP_Y1, zc), (SLOT_X, D - T - 2, 11), 2.5),
+    seg((SLOT_X, D - T - 2, 11), (SLOT_X, D + 25, 11), 2.5),  # zum Pi
+]
+tie = Pos(SLOT_X, TIE_Y[1], zc) * Box(YP_W + 3, 2.5, YP_H + 3) - Pos(SLOT_X, TIE_Y[1], zc) * Box(
+    YP_W + 1, 3, YP_H + 1
+)
 
 # --- Figur auf Sockel ------------------------------------------------------
-base_z = H - RECESS
+base_z = H
 base = Pos(0, FIG_Y, base_z + BASE_H / 2) * Cylinder(BASE_D / 2, BASE_H)
 base -= Pos(0, FIG_Y, base_z + STICKER_DEPTH / 2) * Cylinder(STICKER_D / 2, STICKER_DEPTH + 0.01)
+base_mag_z = base_z + BASE_H - BASE_MAG_TOP_SKIN - BASE_MAG_POCKET[1]
+base -= Pos(0, FIG_Y, base_mag_z + BASE_MAG_POCKET[1] / 2) * Cylinder(
+    BASE_MAG_POCKET[0] / 2, BASE_MAG_POCKET[1]
+)
+magnets = [
+    Pos(0, FIG_Y, base_mag_z + MAG_H / 2) * Cylinder(MAG_D / 2, MAG_H),
+    Pos(0, FIG_Y, lid_mag_top - LID_MAG_N * MAG_H / 2) * Cylinder(MAG_D / 2, LID_MAG_N * MAG_H),
+]
 sticker = Pos(0, FIG_Y, base_z + 0.15) * Cylinder(12.5, 0.3)
 figure = [
     Pos(0, FIG_Y, base_z + BASE_H + 11) * Cylinder(8, 22),
@@ -304,6 +335,9 @@ parts = {
     "cables": cables + [tie],
     "base": base,
     "sticker": sticker,
+    "magnets": magnets,
+    "weight_cover": weight_cover,
+    "weight": weight,
     "figure": figure,
 }
 

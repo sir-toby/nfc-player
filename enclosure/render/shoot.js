@@ -1,5 +1,5 @@
 // Rendert die Ansichten aus index.html als PNG nach out/ (über einen lokalen HTTP-Server).
-// Aufruf: node render/shoot.js outside,xray,file:gehaeuse   (DIR=v2 für die Variante 2)
+// Aufruf: node render/shoot.js outside,xray,file:gehaeuse
 // PLAYWRIGHT_CORE: Pfad zu playwright-core, falls nicht über require auffindbar.
 // CHROMIUM: Chromium-Binary (Default /usr/bin/chromium).
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
