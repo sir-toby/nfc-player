@@ -2,6 +2,8 @@
 
 Where a tool checks a rule, the tool wins; this file says why. `scripts/check` runs every tool, locally and in CI.
 
+The rules cover the service in `src/` and its tests. `enclosure/` (the 3D model and its print scripts) is not deployed and is exempt: no lint, format or type checks.
+
 ## No comments
 
 Code explains itself through names, small functions, types and tests. What a comment would say becomes a better name, an extracted function, a type or a test. Why a decision was made goes into the issue or PR.

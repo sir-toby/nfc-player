@@ -34,13 +34,13 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 100
 target-version = "py313"
+extend-exclude = ["enclosure"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC", "ANN", "ERA", "PGH", "FIX"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["ANN"]
-"enclosure/**" = ["ANN", "ERA"]
 
 [tool.mypy]
 strict = true
