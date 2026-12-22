@@ -31,8 +31,9 @@ T = 3.0  # Wand, Deckel, Boden
 R_CORNER = 10.0  # senkrechte Kanten
 R_TOP = 4.0  # obere Kanten
 # Figurenplatz: Deckel oben flach (eine Mulde lässt sich mit der Oberseite auf dem
-# Bett nicht drucken), nur ein eingraviertes Kreuz. Zentriert wird mit Magneten.
-CROSS_LEN, CROSS_W, CROSS_DEPTH = 26.0, 1.6, 0.4
+# Bett nicht drucken). Markiert mit konzentrischen Rillen, nur eine Schicht tief: matt
+# gegen die glatte erste Schicht. Zentriert wird mit Magneten.
+RINGS_D, RING_W, RING_PITCH, RING_DEPTH = 30.0, 0.8, 1.6, 0.2
 # Magnete Ø10 x 1. Deckel: 2 gestapelt (wirkt wie Ø10 x 2), von unten in einen flachen
 # Dom geklebt, LID_MAG_SKIN Deckel darüber. Haltekraft simuliert (magpylib, N38) ~250 g
 # bei 1 mm; mehr Haut = weniger Kraft (1,5 mm ~200 g).
@@ -126,14 +127,13 @@ def rounded_box(w, d, h, r_vert, r_top=0.0):
 
 shell = Pos(0, D / 2, H / 2) * rounded_box(W, D, H, R_CORNER, R_TOP)
 shell -= Pos(0, D / 2, (H - T) / 2) * rounded_box(W - 2 * T, D - 2 * T, H - T, R_CORNER - T)
-# Kreuz als Positionshilfe, Mitte = Antennenmitte
-for rot in (0, 90):
-    shell -= (
-        Pos(0, FIG_Y, H - CROSS_DEPTH / 2)
-        * Rot(0, 0, rot)
-        * Box(CROSS_LEN, CROSS_W, CROSS_DEPTH + 0.01)
-    )
-# Magnet-Dom unter dem Kreuz, Tasche von unten offen
+# Rillen-Textur als Positionshilfe, Mitte = Antennenmitte (außen beginnend)
+r_out = RINGS_D / 2
+while r_out > RING_W:
+    ring = Cylinder(r_out, RING_DEPTH + 0.01) - Cylinder(r_out - RING_W, RING_DEPTH + 0.02)
+    shell -= Pos(0, FIG_Y, H - RING_DEPTH / 2) * ring
+    r_out -= RING_PITCH
+# Magnet-Dom unter dem Figurenplatz, Tasche von unten offen
 lid_mag_top = H - LID_MAG_SKIN
 lid_mag_bottom = lid_mag_top - LID_MAG_POCKET[1]
 lid_boss_bottom = min(lid_mag_bottom, Z_LID) - 0.9  # Wand rund um die Tasche zum Kleben

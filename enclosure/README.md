@@ -76,10 +76,10 @@ Measured by hand on the delivered parts, in mm.
 | Material | PLA or PETG. No carbon- or metal-filled filament, it damps NFC |
 | Reader | Lengthwise under the lid, antenna to the front, 3 air gap below the lid (for the SIM socket) |
 | Reader mount | Screw bosses Ø5.5 from the lid. Pilot hole Ø1.8 (1.6 printed too tight), 3.4 deep: 4.5 screw − 1.6 PCB + 0.5 spare, so the lid stays closed. Two pegs Ø1 in the 16 holes |
-| Figure spot | **Flat** lid with an engraved cross (26 × 1.6, 0.4 deep), its centre over the antenna centre. 3 of lid above the antenna. A recess was tried first: with the lid face on the bed it cannot be printed (its floor hangs in the air) |
-| Figures | Mixed. Big figures (foot > 25) get the sticker straight under the foot and are lined up on the cross. Small figures sit on a base |
+| Figure spot | **Flat** lid, marked by a texture of concentric grooves (Ø30 like the base, 0.8 wide, 1.6 pitch, **0.2 deep** = one layer), centred over the antenna. Printed on the bed, the grooves come out matt against the glossy first layer. 3 of lid above the antenna. Tried before: a 0.5 recess (cannot be printed, its floor hangs in the air) and an engraved cross (did not look good) |
+| Figures | Mixed. Big figures (foot > 25) get the sticker straight under the foot and are lined up on the grooves. Small figures sit on a base |
 | Figure base | **Ø30 × 3**. Underneath: recess Ø27 × 0.6 for the Ø25 sticker (1 mm play for glue, 1.5 rim). One magnet in the centre, sealed in during the print (0.6 skin on top, 0.6 floor below). The figure is glued on top |
-| Magnets | **Ø10 × 1** discs, one kind only. **Centring instead of a recess:** one in the base centre, two stacked in the lid under the cross (act like one Ø10 × 2; glued in from below into a flat boss Ø14, `LID_MAG_SKIN` = 1 of lid above them). One pair only, so the base turns freely. 2.2 between the magnets |
+| Magnets | **Ø10 × 1** discs, one kind only. **Centring instead of a recess:** one in the base centre, two stacked in the lid under the figure spot (act like one Ø10 × 2; glued in from below into a flat boss Ø14, `LID_MAG_SKIN` = 1 of lid above them). One pair only, so the base turns freely. 2.2 between the magnets |
 | Magnet forces | Simulated with magpylib (N38, ±30 %). Held: **~250 g**. While placing, the base is pulled down ~50 g at 5 mm above the lid; it is pulled to the centre from ~8 mm off. For comparison Ø4 × 1.5 (1 / 2 stacked): 75 g, 5 g at 5 mm. Ø10 × 2 on both sides: 460 g, more than the box weighs, so the box would lift with the figure. A thicker `LID_MAG_SKIN` (1.5) brings it down to ~200 g. The plastic over the magnets carries this easily (~0.03 N/mm²) |
 | NFC and magnets | Tested with Ø4: 4 magnets right on the antenna centre, tag still read from 2 cm. **Ø10 is more metal right on the sticker: test it** |
 | Weight | Pocket on the bottom plate under the volume buttons, outside the antenna area: tray 64 × 38 outside, ~30 cm³ inside, closed by `gewicht_deckel` (glued). Steel washers or steel shot: ~150 g. Sand: only ~45 g. Box without weight: roughly 250–300 g (estimate) |
@@ -114,7 +114,7 @@ All STLs are already oriented for the bed, no supports needed.
 
 | File | What | Print |
 |---|---|---|
-| `test1_deckel_platine` | Lid section 66 × 91 with cross, magnet boss, 4 screw bosses, 2 pegs | first |
+| `test1_deckel_platine` | Lid section 66 × 91 with groove texture, magnet boss, 4 screw bosses, 2 pegs | first |
 | `test2_buttonloecher` | Holes 29.8 / 30.2 / 30.6 / 31.0 in 3 wall (as the box), sizes engraved | first |
 | `test2b_buttonloecher_2mm` | The same holes in 2, in case the latches do not catch behind 3 | first |
 | `sockel` | Figure base Ø30 × 3 with a sealed magnet pocket | glue face down, **pause at 1.8** |
@@ -128,7 +128,7 @@ All STLs are already oriented for the bed, no supports needed.
 
 **Magnet polarity.** All bases must be attracted by the lid, so they are set up against the lid:
 1. Glue two magnets (stacked, they align themselves) into the boss under the lid. Their polarity does not matter.
-2. Put a magnet on the cross on top of the lid; it snaps into the attracting position. Stack more magnets on top of it; each takes the same orientation.
+2. Put a magnet on the centre of the grooves on top of the lid; it snaps into the attracting position. Stack more magnets on top of it; each takes the same orientation.
 3. For each base, take the top magnet off the stack **without turning it** and put it into the pocket with the face that pointed **down** (towards the lid) now facing **up**. The base is printed upside down, so in use that face points down again.
 
 The magnets are a swallowing hazard for children: only ever sealed in a printed base or behind the lid, never glued into an open pocket.
@@ -143,7 +143,7 @@ When printing the box:
 **Test 1, reader:**
 1. Ferrite sheet on the back of the PCB, PCB screwed to the bosses with the 4 original screws.
    - Do the screws bite without cracking the boss? If not, change the pilot hole Ø1.6.
-2. Magnets into the lid boss, reader on the Pi, a base with a sticker and magnet on the cross.
+2. Magnets into the lid boss, reader on the Pi, a base with a sticker and magnet on the grooves.
    - It must be read, centred and slightly off-centre.
    - Is it still read with the Ø10 magnets? Does the base snap to the centre, without lifting the test piece when pulled off?
    - Too strong: `LID_MAG_SKIN` up (1.5). Too weak: a third magnet under the lid stack (2 of room to the PCB).
