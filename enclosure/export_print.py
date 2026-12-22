@@ -31,7 +31,7 @@ def save(name, shape):
 save("gehaeuse", to_bed(m.shell, flip=True))  # Deckel nach unten drucken
 save("bodenplatte", to_bed(m.bottom))
 save("gewicht_deckel", to_bed(m.weight_cover, flip=True))  # Platte aufs Bett
-save("sockel", to_bed(m.base, flip=True))  # Klebefläche (mit Magnettasche) aufs Bett
+save("sockel", to_bed(m.base, flip=True))  # Klebefläche aufs Bett, Tasche + Mulde oben
 save("magnet_deckel", to_bed(m.mag_cover))  # Ø10,2 x 0,6, mehrere auf einmal drucken
 
 # --- Test 1: Deckelstück mit Platinenhalter --------------------------------

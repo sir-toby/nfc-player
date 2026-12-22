@@ -40,16 +40,15 @@ RINGS_D, RING_W, RING_PITCH, RING_DEPTH = 30.0, 0.8, 1.6, 0.2
 MAG_D, MAG_H = 10.0, 1.0
 LID_MAG_N, LID_MAG_SKIN, LID_MAG_BOSS_D = 2, 1.0, 14.0
 LID_MAG_POCKET = (MAG_D + 0.2, LID_MAG_N * MAG_H + 0.1)
-# Figurensockel: Sticker Ø25 in Mulde Ø27 (Kleber-Toleranz), Rand 1,5. Magnettasche von
-# oben offen (der Drucker kann schlecht pausieren): Magnet rein, mit Heißkleber oder dem
-# Magnetdeckel verschließen, Figur darüber kleben. Der Magnet wird zum Deckel hin gezogen,
-# also auf den gedruckten Boden, nicht gegen den Verschluss.
-# Schichten von unten: 0,6 Sticker-Mulde | 0,6 Boden | Tasche (Magnet + Deckel + Luft).
+# Figurensockel: Sticker Ø25 in Mulde Ø27 (Kleber-Toleranz), Rand 1,5. Magnettasche nach
+# unten in die Sticker-Mulde offen (der Drucker kann schlecht pausieren): Magnet rein,
+# Magnetdeckel bündig einkleben (Sekundenkleber), Sticker darüber. Oben bleibt die
+# Klebefläche für die Figur ganz. Der Deckel trägt den Zug zum Gehäusemagneten (~2 N).
+# Schichten von unten: 0,6 Sticker-Mulde | 0,6 Magnetdeckel | 1,0 Magnet | Rest Haut.
 BASE_D, BASE_H = 30.0, 3.0
 STICKER_D, STICKER_DEPTH = 27.0, 0.6
-BASE_MAG_FLOOR = 0.6
 MAG_COVER = (MAG_D + 0.2, 0.6)  # eigener kleiner Deckel für die Tasche
-BASE_MAG_POCKET = (MAG_D + 0.4, BASE_H - STICKER_DEPTH - BASE_MAG_FLOOR)  # bis oben offen
+BASE_MAG_POCKET = (MAG_D + 0.4, MAG_COVER[1] + MAG_H + 0.1)
 Z_LID = H - T  # Unterseite Deckel
 
 # Leser-Platine: längs, Antenne vorne
@@ -316,14 +315,12 @@ tie = Pos(SLOT_X, TIE_Y[1], zc) * Box(YP_W + 3, 2.5, YP_H + 3) - Pos(SLOT_X, TIE
 base_z = H
 base = Pos(0, FIG_Y, base_z + BASE_H / 2) * Cylinder(BASE_D / 2, BASE_H)
 base -= Pos(0, FIG_Y, base_z + STICKER_DEPTH / 2) * Cylinder(STICKER_D / 2, STICKER_DEPTH + 0.01)
-base_mag_z = base_z + STICKER_DEPTH + BASE_MAG_FLOOR
-base -= Pos(0, FIG_Y, base_mag_z + BASE_MAG_POCKET[1] / 2 + 0.01) * Cylinder(
+pocket_z = base_z + STICKER_DEPTH  # Tasche öffnet sich in die Sticker-Mulde
+base -= Pos(0, FIG_Y, pocket_z + BASE_MAG_POCKET[1] / 2 - 0.01) * Cylinder(
     BASE_MAG_POCKET[0] / 2, BASE_MAG_POCKET[1] + 0.02
 )
-assert BASE_MAG_POCKET[1] >= MAG_H + MAG_COVER[1]  # Magnet + Deckel passen hinein
-mag_cover = Pos(0, FIG_Y, base_mag_z + MAG_H + MAG_COVER[1] / 2) * Cylinder(
-    MAG_COVER[0] / 2, MAG_COVER[1]
-)
+base_mag_z = pocket_z + MAG_COVER[1]  # Magnet liegt im Betrieb auf dem Deckel
+mag_cover = Pos(0, FIG_Y, pocket_z + MAG_COVER[1] / 2) * Cylinder(MAG_COVER[0] / 2, MAG_COVER[1])
 magnets = [
     Pos(0, FIG_Y, base_mag_z + MAG_H / 2) * Cylinder(MAG_D / 2, MAG_H),
     Pos(0, FIG_Y, lid_mag_top - LID_MAG_N * MAG_H / 2) * Cylinder(MAG_D / 2, LID_MAG_N * MAG_H),

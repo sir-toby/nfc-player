@@ -78,7 +78,7 @@ Measured by hand on the delivered parts, in mm.
 | Reader mount | Screw bosses Ø5.5 from the lid. Pilot hole Ø1.8 (1.6 printed too tight), 3.4 deep: 4.5 screw − 1.6 PCB + 0.5 spare, so the lid stays closed. Two pegs Ø1 in the 16 holes |
 | Figure spot | **Flat** lid, marked by a texture of concentric grooves (Ø30 like the base, 0.8 wide, 1.6 pitch, **0.2 deep** = one layer), centred over the antenna. Printed on the bed, the grooves come out matt against the glossy first layer. 3 of lid above the antenna. Tried before: a 0.5 recess (cannot be printed, its floor hangs in the air) and an engraved cross (did not look good) |
 | Figures | Mixed. Big figures (foot > 25) get the sticker straight under the foot and are lined up on the grooves. Small figures sit on a base |
-| Figure base | **Ø30 × 3**. Underneath: recess Ø27 × 0.6 for the Ø25 sticker (1 mm play for glue, 1.5 rim). One magnet in the centre, in a pocket open at the top (0.6 floor below it; the printer cannot pause reliably). Closed with hot glue or the printed `magnet_deckel`, then the figure is glued on top. The lid pulls the magnet onto the printed floor, not against the closure |
+| Figure base | **Ø30 × 3**. Underneath: recess Ø27 × 0.6 for the Ø25 sticker (1 mm play for glue, 1.5 rim). One magnet in the centre, in a pocket that opens downwards into the sticker recess (the printer cannot pause reliably). Closed by the printed `magnet_deckel` (flush with the recess floor), then the sticker goes over it. The top stays whole for gluing the figure. The cover carries the pull towards the lid (~2 N) |
 | Magnets | **Ø10 × 1** discs, one kind only. **Centring instead of a recess:** one in the base centre, two stacked in the lid under the figure spot (act like one Ø10 × 2; glued in from below into a flat boss Ø14, `LID_MAG_SKIN` = 1 of lid above them). One pair only, so the base turns freely. 2.2 between the magnets |
 | Magnet forces | Simulated with magpylib (N38, ±30 %). Held: **~250 g**. While placing, the base is pulled down ~50 g at 5 mm above the lid; it is pulled to the centre from ~8 mm off. For comparison Ø4 × 1.5 (1 / 2 stacked): 75 g, 5 g at 5 mm. Ø10 × 2 on both sides: 460 g, more than the box weighs, so the box would lift with the figure. A thicker `LID_MAG_SKIN` (1.5) brings it down to ~200 g. The plastic over the magnets carries this easily (~0.03 N/mm²) |
 | NFC and magnets | Tested with Ø4: 4 magnets right on the antenna centre, tag still read from 2 cm. **Ø10 is more metal right on the sticker: test it** |
@@ -117,23 +117,23 @@ All STLs are already oriented for the bed, no supports needed.
 | `test1_deckel_platine` | Lid section 66 × 91 with groove texture, magnet boss, 4 screw bosses, 2 pegs | first |
 | `test2_buttonloecher` | Holes 29.8 / 30.2 / 30.6 / 31.0 in 3 wall (as the box), sizes engraved | first |
 | `test2b_buttonloecher_2mm` | The same holes in 2, in case the latches do not catch behind 3 | first |
-| `sockel` | Figure base Ø30 × 3 with a magnet pocket open at the top | top face down (pocket on the bed) |
+| `sockel` | Figure base Ø30 × 3, magnet pocket open towards the sticker recess | top face down |
 | `magnet_deckel` | Cover Ø10.2 × 0.6 for the base pocket, one per base | flat, print several |
 | `gewicht_deckel` | Cover for the weight pocket | plate down |
 | `gehaeuse` | Walls + lid | lid face down |
 | `bodenplatte` | Bottom plate with encoder frame, Y-splitter channel, weight pocket, feet recesses | flat |
 
-**Base with magnet:** the pocket (Ø10.4, 1.8 deep) is open at the top, the side the figure is glued to.
-1. Put one magnet in, **the right way up** (below).
-2. Close it: a drop of hot glue, or `magnet_deckel` glued in (super glue). It sits 0.2 below the top face.
-3. Glue the figure on top.
+**Base with magnet:** the pocket (Ø10.4, 1.7 deep) opens into the sticker recess, on the underside.
+1. Base upside down. Put one magnet in, **the right way up** (below).
+2. Glue `magnet_deckel` in with super glue, flush with the recess floor. Not hot glue: it does not end up flat and the sticker would bulge.
+3. Sticker over it, figure on top (before or after, the top is whole).
 
 **Magnet polarity.** All bases must be attracted by the lid, so they are set up against the lid:
 1. Glue two magnets (stacked, they align themselves) into the boss under the lid. Their polarity does not matter.
 2. Put a magnet on the centre of the grooves on top of the lid; it snaps into the attracting position. Stack more magnets on top of it; each takes the same orientation.
-3. For each base, take the top magnet off the stack **without turning it** and put it into the pocket of the upright base (sticker side down) the same way round: the face that pointed down towards the lid points down into the pocket.
+3. For each base, take the top magnet off the stack and **turn it over** before it goes into the pocket of the upside-down base: the face that pointed down towards the lid must face up, out of the opening. Check once with the first base: standing on the lid, it must be pulled down, not pushed away.
 
-The magnets are a swallowing hazard for children: in the base always closed (cover or hot glue) **and** covered by the glued-on figure; in the lid only from the inside.
+The magnets are a swallowing hazard for children: in the base always closed by the glued-in cover **and** the sticker over it; in the lid only from the inside.
 
 When printing the box:
 - The side button holes are horizontal circles, so their top may sag a little.
@@ -157,7 +157,7 @@ Done so far:
 - First test 1 (with the recess): the recess cannot be printed; Ø4 magnets on the antenna do not hurt reading.
 - Second test 1 (flat lid): screw pitch off by 0.5 each way, corrected to 66 × 53. Screws bit, but tight: pilot 1.6 → 1.8. Reading and magnets not tested yet.
 - Test 2 round 1: holes up to 29.4 too small. Round 2: 30.2 in 2 wall fits.
-- The printer cannot pause reliably, so the base pocket is open now.
+- The printer cannot pause reliably, so the base pocket is open now, towards the sticker recess.
 - Bottom plate printed: fits, no change.
 
 **Test 2, buttons:** which hole holds a button firmly, with the latches catching behind the edge?
