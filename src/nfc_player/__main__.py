@@ -57,7 +57,10 @@ async def run() -> None:
         on_reader.handle(event)
         events.put_nowait(event)
 
-    reader = Reader(lambda event: loop.call_soon_threadsafe(received, event))
+    def from_reader_thread(event: Event) -> None:
+        loop.call_soon_threadsafe(received, event)
+
+    reader = Reader(from_reader_thread)
     buttons = Buttons(settings.buttons, settings.button_codes, music) if settings.buttons else None
 
     # No access log: the Docker healthcheck alone would write a line every 30 s to the SD card.

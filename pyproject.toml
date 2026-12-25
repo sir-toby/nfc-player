@@ -14,7 +14,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.6"]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.6", "mypy>=2", "types-PyYAML"]
 
 [project.scripts]
 nfc-player = "nfc_player.__main__:main"
@@ -34,6 +34,18 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 100
 target-version = "py313"
+extend-exclude = ["enclosure"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC"]
+select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC", "ANN", "ERA", "PGH", "FIX"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ANN"]
+
+[tool.mypy]
+strict = true
+files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["smartcard.*", "evdev.*"]
+ignore_missing_imports = true

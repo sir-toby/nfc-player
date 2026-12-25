@@ -17,7 +17,12 @@ or HTTP code.
 
 import logging
 from dataclasses import asdict, dataclass
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
+
+if TYPE_CHECKING:
+    from music_assistant_models.media_items import ItemMapping
+    from music_assistant_models.player_queue import PlayerQueue
+    from music_assistant_models.queue_item import QueueItem
 
 log = logging.getLogger(__name__)
 
@@ -171,8 +176,8 @@ def _added_on_top(queue: QueueSnapshot, source: Ref) -> str | None:
 
 
 class QueueSource(Protocol):
-    def cached_queue(self) -> Any: ...
-    async def fetch_queue_items(self, limit: int) -> list[Any]: ...
+    def cached_queue(self) -> "PlayerQueue | None": ...
+    async def fetch_queue_items(self, limit: int) -> "list[QueueItem]": ...
 
 
 async def read_queue(music: QueueSource) -> QueueSnapshot | None:
@@ -194,7 +199,7 @@ async def read_queue(music: QueueSource) -> QueueSnapshot | None:
     return snapshot(queue, origins)
 
 
-def snapshot(queue: Any, origins: tuple[str | None, ...] | None = None) -> QueueSnapshot:
+def snapshot(queue: "PlayerQueue", origins: tuple[str | None, ...] | None = None) -> QueueSnapshot:
     item = queue.current_item
     current = current_origin = chapters = None
     if item is not None:
@@ -224,11 +229,11 @@ def snapshot(queue: Any, origins: tuple[str | None, ...] | None = None) -> Queue
     )
 
 
-def _ref(mapping: Any) -> Ref:
+def _ref(mapping: "ItemMapping") -> Ref:
     return Ref(str(mapping.media_type), mapping.uri, mapping.name)
 
 
-def _origin_uri(item: Any) -> str | None:
+def _origin_uri(item: "QueueItem") -> str | None:
     origin = item.origin
     if origin is None or origin.container is None:
         return None
