@@ -34,8 +34,7 @@ BACKOFF_MAX = 30.0
 # `autoplay` replaced `dont_stop_the_music` in schema 101; `play_media(start_position)` is 102.
 AUTOPLAY_SCHEMA = 101
 START_POSITION_SCHEMA = 102
-# Previous after this many seconds of a track (or chapter) goes back to its start, not to the one
-# before.
+# Previous after this many seconds of a chapter goes back to its start, not to the one before.
 RESTART_AFTER_SECONDS = 5.0
 # Next/previous in an audiobook without chapter metadata: a jump of this many seconds.
 NO_CHAPTER_JUMP_SECONDS = 300.0
@@ -189,7 +188,7 @@ class MusicAssistant:
         if kind == MediaType.AUDIOBOOK:
             await self._skip_chapter(client, item, position.elapsed, forward)
             return
-        index = skip_index(position, queue.items, forward)
+        index = skip_index(position.index, queue.items, forward)
         log.info("%s: item %d -> %d", direction, position.index, index)
         await client.player_queues.play_index(self.player_id, index, seek_position=0)
 
@@ -338,18 +337,16 @@ class MusicAssistant:
         return got_connected
 
 
-def skip_index(position: Position, items: int, forward: bool) -> int:
-    """The queue index next/previous jumps to, from the current position in `items` items.
+def skip_index(index: int, items: int, forward: bool) -> int:
+    """The queue index next/previous jumps to, from item `index` of `items` items.
 
-    Next on the last item wraps to the first. Previous after `RESTART_AFTER_SECONDS` restarts
-    the current item; earlier it goes one back, except on the first item, which restarts too
-    (no wrap backwards: a press at the start of a playlist must not jump to its end).
+    Next on the last item wraps to the first. Previous always goes one back, however long the
+    item has played, except on the first item, which restarts (no wrap backwards: a press at the
+    start of a playlist must not jump to its end).
     """
     if forward:
-        return (position.index + 1) % items
-    if position.elapsed > RESTART_AFTER_SECONDS or position.index == 0:
-        return position.index
-    return position.index - 1
+        return (index + 1) % items
+    return max(0, index - 1)
 
 
 def chapter_seek(
@@ -357,8 +354,8 @@ def chapter_seek(
 ) -> float | None:
     """The second in an audiobook next/previous seeks to, from `elapsed` seconds into it.
 
-    With `chapters` (`MediaItemChapter`s, any order), the rules of `skip_index`: next goes to
-    the start of the next chapter and wraps from the last one to the first; previous after
+    With `chapters` (`MediaItemChapter`s, any order), next goes to the start of the next
+    chapter and wraps from the last one to the first; previous after
     `RESTART_AFTER_SECONDS` of a chapter goes to its start, earlier to the start of the chapter
     before, except in the first chapter, which restarts too.
 

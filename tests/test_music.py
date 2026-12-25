@@ -431,24 +431,21 @@ async def test_volume_step_works_with_nothing_playing(up, command):
 
 
 @pytest.mark.parametrize(
-    ("index", "elapsed", "forward", "expected"),
+    ("index", "forward", "expected"),
     [
-        (3, 60.0, True, 4),
-        (11, 10.0, True, 0),  # next on the last item wraps to the first
-        (3, 5.1, False, 3),  # previous after more than 5 s: start of the current item
-        (3, 5.0, False, 2),  # up to 5 s: the item before
-        (3, 0.0, False, 2),
-        (0, 2.0, False, 0),  # first item, early: restarts, no wrap to the end
-        (0, 30.0, False, 0),
-        (0, 0.0, True, 1),
+        (3, True, 4),
+        (11, True, 0),  # next on the last item wraps to the first
+        (3, False, 2),
+        (0, False, 0),  # first item: restarts, no wrap to the end
+        (0, True, 1),
     ],
 )
-def test_skip_index(index, elapsed, forward, expected):
-    assert skip_index(Position(index, elapsed), 12, forward) == expected
+def test_skip_index(index, forward, expected):
+    assert skip_index(index, 12, forward) == expected
 
 
 def test_next_on_a_single_track_restarts_it():
-    assert skip_index(Position(0, 40.0), 1, True) == 0
+    assert skip_index(0, 1, True) == 0
 
 
 def playing_item(media_item=None, duration=200) -> QueueItem:
@@ -462,7 +459,7 @@ def playing_item(media_item=None, duration=200) -> QueueItem:
 
 @pytest.mark.parametrize(
     ("forward", "elapsed", "expected"),
-    [(True, 60.0, 4), (False, 60.0, 3), (False, 1.0, 2)],
+    [(True, 60.0, 4), (False, 60.0, 2), (False, 1.0, 2)],
 )
 async def test_skip_jumps_to_the_index_at_second_zero(forward, elapsed, expected):
     client = FakeClient()
@@ -471,16 +468,6 @@ async def test_skip_jumps_to_the_index_at_second_zero(forward, elapsed, expected
     )
     await connected_ma(client).skip(forward)
     assert client.calls == [("play_index", "pi4", expected, 0)]
-
-
-async def test_previous_counts_the_time_since_the_last_update():
-    # The cache says 3 s, but 4 s have passed since: 7 s into the track, so it restarts.
-    client = FakeClient()
-    client.queues["pi4"] = queue(
-        state=PlaybackState.PLAYING, elapsed_time=3.0, current_item=playing_item()
-    )
-    await connected_ma(client, WALL + 4).skip(False)
-    assert client.calls == [("play_index", "pi4", 3, 0)]
 
 
 @pytest.mark.parametrize(
