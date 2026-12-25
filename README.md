@@ -85,7 +85,7 @@ Four buttons on a USB encoder that reports as a joystick (a "Zero Delay" arcade 
 |---|---|
 | Volume up / down | One volume step on the player (MA's `players/cmd/volume_up` or `volume_down`), also with nothing playing. Held: one step on press, then one every 300 ms until released |
 | Next | The next track; on the last track, the first one. In an audiobook: the next chapter; in the last chapter, the first one |
-| Previous | Back to the start of the current track if it has played for more than 5 s, else the track before. On the first track it restarts that track (no jump to the end). In an audiobook the same with chapters |
+| Previous | Always the track before, however long the current one has played. On the first track it restarts that track (no jump to the end). In an audiobook: back to the start of the current chapter if it has played for more than 5 s, else the chapter before |
 
 - Next and previous act on press, only while a **track** (music, a voice message) or an **audiobook** plays, whether a figure or the MA app started it. A track: a jump to that queue index at second 0. Paused, ended or empty: ignored. Radio and podcast episodes: nothing.
 - An audiobook is one queue item, so a chapter is a seek within it (MA's `player_queues/seek`) to the chapter's start. The chapters come from the book's metadata in MA (`metadata.chapters`); `current_chapters` in `GET /api/state` shows how many MA reports for what plays now. A book without chapters jumps 5 minutes back (not before the start) or forward; a forward jump that would reach the end is ignored (`no chapters, ±5 min would pass the end` in the log), so a press never ends the book.
