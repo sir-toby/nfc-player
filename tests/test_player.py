@@ -5,6 +5,7 @@ import pytest
 
 from nfc_player.music import NotConnectedError, QueueChanged
 from nfc_player.player import Controller, call_later
+from nfc_player.power import PowerChanged
 from nfc_player.reader import ReaderStatus, TagOff, TagOn
 from nfc_player.state import Position, TagPosition
 from nfc_player.tags import Tag, normalize_uid
@@ -108,7 +109,7 @@ class Box:
     """A controller wired to fakes."""
 
     def __init__(
-        self, *tags: Tag, repeat_types=frozenset({"playlist"}), **saved: TagPosition
+        self, *tags: Tag, repeat_types=frozenset({"playlist"}), on=True, **saved: TagPosition
     ) -> None:
         self.music = FakeMusic()
         self.positions = FakePositions(**saved)
@@ -123,6 +124,7 @@ class Box:
             repeat_types=repeat_types,
             clock=self.clock,
             schedule=self.scheduler,
+            on=on,
         )
 
     async def events(self, *events) -> None:
@@ -611,3 +613,54 @@ async def test_default_scheduler_runs_the_callback_after_the_delay():
     timer.cancel()
     await asyncio.sleep(0)
     assert not ran.is_set()
+
+
+PLAY_ELEPHANT = ("play", ELEPHANT.uri, None)
+
+
+async def test_music_plays_on_when_switched_off_and_on_with_the_figure_in_place():
+    box = Box(ELEPHANT)
+    await box.events(TagOn("04AA"), PowerChanged(False), PowerChanged(True))
+    assert box.music.calls == [PLAY_ELEPHANT]
+    await box.events(TagOff("04AA"))
+    assert box.controller.removal_pending
+
+
+async def test_switching_off_within_the_debounce_keeps_the_music_playing():
+    box = Box(ELEPHANT)
+    await box.events(TagOn("04AA"), TagOff("04AA"), PowerChanged(False))
+    await box.scheduler.fire()
+    assert box.music.calls == [PLAY_ELEPHANT]
+
+
+async def test_figures_do_nothing_while_off():
+    box = Box(ELEPHANT, LION)
+    await box.events(TagOn("04AA"), PowerChanged(False), TagOff("04AA"), TagOn("04CC"))
+    assert box.music.calls == [PLAY_ELEPHANT] and not box.controller.removal_pending
+
+
+async def test_music_of_a_figure_lifted_while_off_plays_on_after_switching_on():
+    box = Box(ELEPHANT)
+    await box.events(TagOn("04AA"), PowerChanged(False), TagOff("04AA"))
+    box.music.positions[ELEPHANT.uri] = Position(2, 7.0)
+    await box.events(PowerChanged(True))
+    assert box.music.calls == [PLAY_ELEPHANT]
+    assert box.positions.saved["04AA"].position == Position(2, 7.0)
+    box.music.now_playing = ELEPHANT.uri
+    await box.events(TagOn("04AA"), TagOff("04AA"))
+    assert box.music.calls == [PLAY_ELEPHANT] and box.controller.removal_pending
+
+
+async def test_switching_on_plays_another_figure_placed_while_off():
+    box = Box(ELEPHANT, LION)
+    await box.events(TagOn("04AA"), PowerChanged(False), TagOff("04AA"), TagOn("04CC"))
+    await box.events(PowerChanged(True))
+    assert box.music.calls == [PLAY_ELEPHANT, ("play", LION.uri, None)]
+
+
+async def test_a_box_restarted_while_off_ignores_figures_until_switched_on():
+    box = Box(ELEPHANT, on=False)
+    await box.events(TagOn("04AA"))
+    assert box.music.calls == []
+    await box.events(PowerChanged(True))
+    assert box.music.calls == [PLAY_ELEPHANT]

@@ -12,6 +12,7 @@ from nfc_player.detect import SINGLE_TRACK
 from nfc_player.health import create_app
 from nfc_player.linkpage import PAGE, PAGE_HEADERS, OnReader, add_link_page, scrub
 from nfc_player.music import NotConnectedError
+from nfc_player.power import Power
 from nfc_player.reader import ReaderStatus, TagOff, TagOn
 from nfc_player.tags import TagStore, parse_tags
 from nfc_player.voice import VoiceFiles
@@ -69,6 +70,10 @@ class FakeMusic:
         return self.items[:limit]
 
 
+def powered(data_dir) -> Power:
+    return Power(data_dir / "switched-off", lambda _: None)
+
+
 @pytest.fixture
 def setup(tmp_path):
     path = tmp_path / "tags.yaml"
@@ -77,7 +82,7 @@ def setup(tmp_path):
     music = FakeMusic(ma_queue(), [from_playlist()] * 12)
     on_reader = OnReader()
     app = create_app(lambda: 0.0, lambda: True, lambda: None)
-    add_link_page(app, store, music, on_reader, lambda: True)
+    add_link_page(app, store, music, on_reader, lambda: True, powered(tmp_path))
     return app, store, music, on_reader, path
 
 
@@ -386,7 +391,13 @@ def voice_setup(tmp_path):
     voice = VoiceFiles(tmp_path, BASE)
     app = create_app(lambda: 0.0, lambda: True, lambda: None)
     add_link_page(
-        app, store, FakeMusic(ma_queue(), [from_playlist()] * 12), on_reader, lambda: True, voice
+        app,
+        store,
+        FakeMusic(ma_queue(), [from_playlist()] * 12),
+        on_reader,
+        lambda: True,
+        powered(tmp_path),
+        voice,
     )
     return app, store, on_reader, voice, path
 
@@ -485,6 +496,7 @@ async def test_voice_is_off_without_a_base_url(tmp_path):
         music,
         on_reader,
         lambda: True,
+        powered(tmp_path),
         VoiceFiles(tmp_path, None),
     )
     on_reader.handle(TagOn("04FF"))
@@ -595,7 +607,13 @@ def test_startup_deletes_orphans_and_leftover_uploads(tmp_path):
         (voice.directory / name).write_bytes(WEBM)
     app = create_app(lambda: 0.0, lambda: True, lambda: None)
     add_link_page(
-        app, TagStore(tmp_path / "tags.yaml"), FakeMusic(), OnReader(), lambda: True, voice
+        app,
+        TagStore(tmp_path / "tags.yaml"),
+        FakeMusic(),
+        OnReader(),
+        lambda: True,
+        powered(tmp_path),
+        voice,
     )
     assert files(voice) == [keep]
 
@@ -607,7 +625,13 @@ def test_startup_keeps_every_file_while_tags_yaml_is_invalid(tmp_path):
     (voice.directory / "AAAAAAAAAAAAAAAAAAAAAA.webm").write_bytes(WEBM)
     app = create_app(lambda: 0.0, lambda: True, lambda: None)
     add_link_page(
-        app, TagStore(tmp_path / "tags.yaml"), FakeMusic(), OnReader(), lambda: True, voice
+        app,
+        TagStore(tmp_path / "tags.yaml"),
+        FakeMusic(),
+        OnReader(),
+        lambda: True,
+        powered(tmp_path),
+        voice,
     )
     assert len(files(voice)) == 1
 
@@ -637,3 +661,29 @@ def test_page_allows_audio_and_offers_voice():
     for text in ["Sprachnachricht", "Aufnehmen", "Datei hochladen", "Nachricht ersetzen"]:
         assert text in PAGE
     assert 'accept="audio/*"' in PAGE and "isSecureContext" in PAGE
+
+
+async def test_the_page_switches_the_player_off_and_on(client):
+    assert (await (await client.get("/api/state")).json())["on"] is True
+    for on in (False, True):
+        response = await post(client, "/api/power", {"on": on})
+        assert response.status == 200 and await response.json() == {"on": on}
+        assert (await (await client.get("/api/state")).json())["on"] is on
+
+
+@pytest.mark.parametrize("body", [{}, {"on": "false"}, {"on": 0}])
+async def test_power_refuses_anything_but_a_boolean(client, body):
+    assert (await post(client, "/api/power", body)).status == 400
+    assert (await (await client.get("/api/state")).json())["on"] is True
+
+
+async def test_a_foreign_page_cannot_switch_the_player_off(client):
+    response = await post(client, "/api/power", {"on": False}, Origin="http://evil.example")
+    assert response.status == 403
+    assert (await (await client.get("/api/state")).json())["on"] is True
+
+
+async def test_figures_can_be_linked_while_the_player_is_off(client, setup):
+    setup[3].handle(TagOn("04AA"))
+    await post(client, "/api/power", {"on": False})
+    assert (await post(client, "/api/link", {"uid": "04AA"})).status == 200
