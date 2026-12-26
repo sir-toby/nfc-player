@@ -29,6 +29,7 @@ from dataclasses import replace
 from typing import Protocol
 
 from .music import QueueChanged
+from .power import PowerChanged
 from .reader import Event, ReaderStatus, TagOff, TagOn
 from .state import Position, TagPosition
 from .tags import Tag, normalize_uid
@@ -91,6 +92,7 @@ class Controller:
         repeat_types: Collection[str] = frozenset({"playlist"}),
         clock: Callable[[], float] = time.time,
         schedule: Schedule = call_later,
+        is_on: Callable[[], bool] = lambda: True,
     ) -> None:
         self._tags = tags
         self._music = music
@@ -100,6 +102,9 @@ class Controller:
         self._repeat_types = frozenset(repeat_types)
         self._clock = clock
         self._schedule = schedule
+        self._is_on = is_on
+        self._switched_on = is_on()
+        self._placed_while_off: str | None = None
         self._lock = asyncio.Lock()
         self._pending: Timer | None = None
         self._generation = 0
@@ -115,20 +120,58 @@ class Controller:
     def removal_pending(self) -> bool:
         return self._pending is not None
 
-    async def handle(self, event: Event | QueueChanged) -> None:
+    @property
+    def _active(self) -> bool:
+        return self._switched_on and self._is_on()
+
+    async def handle(self, event: Event | QueueChanged | PowerChanged) -> None:
         async with self._lock:
             try:
                 match event:
                     case TagOn(uid):
-                        await self._tag_on(uid)
+                        if self._active:
+                            await self._tag_on(uid)
+                        else:
+                            self._placed_while_off = uid
                     case TagOff(uid):
-                        self._tag_off(uid)
+                        self._forget_placed(uid)
+                        if self._active:
+                            self._tag_off(uid)
+                        elif self.current is not None and self.current.uid == normalize_uid(uid):
+                            self._let_go()
+                    case PowerChanged(True):
+                        await self._switch_on()
+                    case PowerChanged(False):
+                        self._switched_on = False
+                        if self._pending is not None:
+                            self._let_go()
                     case ReaderStatus(present):
                         log.info("reader %s", "ready" if present else "gone")
+                        if not present and not self._active:
+                            self._placed_while_off = None
+                            self._let_go()
                     case QueueChanged():
                         self._queue_changed(event)
             except Exception as err:  # noqa: BLE001 - one failed command must not stop the box
                 log.error("%s failed: %s", event, err)
+
+    async def _switch_on(self) -> None:
+        self._switched_on = True
+        placed, self._placed_while_off = self._placed_while_off, None
+        if placed is not None:
+            await self._tag_on(placed)
+
+    def _forget_placed(self, uid: str) -> None:
+        placed = self._placed_while_off
+        if placed is not None and normalize_uid(placed) == normalize_uid(uid):
+            self._placed_while_off = None
+
+    def _let_go(self) -> None:
+        self._cancel_pending()
+        tag, self.current = self.current, None
+        if tag is not None:
+            log.info("tag %s gone while off: %s plays on", tag.uid, tag.name)
+            self._save(tag)
 
     async def _tag_on(self, uid: str) -> None:
         current = self.current
@@ -181,6 +224,9 @@ class Controller:
             await self._remove_current()
 
     async def _remove_current(self) -> None:
+        if not self._active:
+            self._let_go()
+            return
         tag, self.current = self.current, None
         if tag is None:
             return

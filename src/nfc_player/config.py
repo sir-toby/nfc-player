@@ -52,6 +52,10 @@ class Settings:
     def state_file(self) -> Path:
         return self.data_dir / "state.json"
 
+    @property
+    def off_marker(self) -> Path:
+        return self.data_dir / "switched-off"
+
 
 def _required(env: dict[str, str], name: str) -> str:
     value = env.get(name, "").strip()

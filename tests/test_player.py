@@ -5,6 +5,7 @@ import pytest
 
 from nfc_player.music import NotConnectedError, QueueChanged
 from nfc_player.player import Controller, call_later
+from nfc_player.power import PowerChanged
 from nfc_player.reader import ReaderStatus, TagOff, TagOn
 from nfc_player.state import Position, TagPosition
 from nfc_player.tags import Tag, normalize_uid
@@ -108,8 +109,9 @@ class Box:
     """A controller wired to fakes."""
 
     def __init__(
-        self, *tags: Tag, repeat_types=frozenset({"playlist"}), **saved: TagPosition
+        self, *tags: Tag, repeat_types=frozenset({"playlist"}), on=True, **saved: TagPosition
     ) -> None:
+        self.on = on
         self.music = FakeMusic()
         self.positions = FakePositions(**saved)
         self.scheduler = FakeScheduler()
@@ -123,11 +125,16 @@ class Box:
             repeat_types=repeat_types,
             clock=self.clock,
             schedule=self.scheduler,
+            is_on=lambda: self.on,
         )
 
     async def events(self, *events) -> None:
         for event in events:
             await self.controller.handle(event)
+
+    async def switch(self, on: bool) -> None:
+        self.on = on
+        await self.events(PowerChanged(on))
 
 
 # Removal debounce
@@ -611,3 +618,136 @@ async def test_default_scheduler_runs_the_callback_after_the_delay():
     timer.cancel()
     await asyncio.sleep(0)
     assert not ran.is_set()
+
+
+PLAY_ELEPHANT = ("play", ELEPHANT.uri, None)
+
+
+async def test_music_plays_on_when_switched_off_and_on_with_the_figure_in_place():
+    box = Box(ELEPHANT)
+    await box.events(TagOn("04AA"))
+    await box.switch(False)
+    await box.switch(True)
+    assert box.music.calls == [PLAY_ELEPHANT]
+    await box.events(TagOff("04AA"))
+    assert box.controller.removal_pending
+
+
+async def test_switching_off_within_the_debounce_keeps_the_music_playing():
+    box = Box(ELEPHANT)
+    await box.events(TagOn("04AA"), TagOff("04AA"))
+    await box.switch(False)
+    await box.scheduler.fire()
+    assert box.music.calls == [PLAY_ELEPHANT]
+
+
+@pytest.mark.parametrize("end", ["debounce", "shutdown"])
+async def test_a_lift_ending_before_the_queued_switch_off_keeps_the_music_playing(end):
+    box = Box(ELEPHANT)
+    await box.events(TagOn("04AA"), TagOff("04AA"))
+    box.on = False
+    await (box.scheduler.fire() if end == "debounce" else box.controller.shutdown())
+    assert box.music.calls == [PLAY_ELEPHANT]
+
+
+async def test_figures_do_nothing_while_off():
+    box = Box(ELEPHANT, LION)
+    await box.events(TagOn("04AA"))
+    await box.switch(False)
+    await box.events(TagOff("04AA"), TagOn("04CC"))
+    assert box.music.calls == [PLAY_ELEPHANT] and not box.controller.removal_pending
+
+
+async def test_a_figure_queued_before_the_switch_off_does_not_play():
+    box = Box(ELEPHANT, on=False)
+    await box.events(TagOn("04AA"), PowerChanged(False))
+    assert box.music.calls == []
+
+
+async def test_a_figure_lifted_while_off_keeps_its_position_from_then():
+    box = Box(ELEPHANT)
+    await box.events(TagOn("04AA"))
+    await box.switch(False)
+    box.music.positions[ELEPHANT.uri] = Position(2, 7.0)
+    await box.events(TagOff("04AA"))
+    box.clock.now += 10 * 3600
+    await box.switch(True)
+    assert box.music.calls == [PLAY_ELEPHANT]
+    assert box.positions.saved["04AA"] == TagPosition(ELEPHANT.uri, 2, 7.0, NOW)
+    await box.events(TagOn("04AA"))
+    assert box.music.calls == [PLAY_ELEPHANT, PLAY_ELEPHANT]
+
+
+async def test_a_figure_put_back_while_off_is_adopted_if_its_music_still_plays():
+    box = Box(ELEPHANT)
+    await box.events(TagOn("04AA"))
+    await box.switch(False)
+    await box.events(TagOff("04AA"), TagOn("04AA"))
+    box.music.now_playing = ELEPHANT.uri
+    await box.switch(True)
+    assert box.music.calls == [PLAY_ELEPHANT] and box.controller.current == ELEPHANT
+
+
+async def test_a_figure_put_back_while_off_plays_again_if_its_music_was_stopped():
+    box = Box(ELEPHANT)
+    await box.events(TagOn("04AA"))
+    await box.switch(False)
+    await box.events(TagOff("04AA"), TagOn("04AA"))
+    await box.switch(True)
+    assert box.music.calls == [PLAY_ELEPHANT, PLAY_ELEPHANT]
+
+
+@pytest.mark.parametrize("takeover_while_off", [False, True])
+async def test_switching_on_leaves_music_from_the_ma_app_alone(takeover_while_off):
+    box = Box(ELEPHANT)
+    await box.events(TagOn("04AA"), plays(ELEPHANT.uri))
+    if takeover_while_off:
+        await box.switch(False)
+        await box.events(plays(FOREIGN))
+    else:
+        await box.events(plays(FOREIGN))
+        await box.switch(False)
+    await box.switch(True)
+    assert box.music.calls == [PLAY_ELEPHANT] and box.controller.current is None
+
+
+async def test_switching_on_plays_another_figure_placed_while_off():
+    box = Box(ELEPHANT, LION)
+    await box.events(TagOn("04AA"))
+    await box.switch(False)
+    await box.events(TagOff("04AA"), TagOn("04CC"))
+    await box.switch(True)
+    assert box.music.calls == [PLAY_ELEPHANT, ("play", LION.uri, None)]
+
+
+async def test_a_figure_gone_with_the_unplugged_reader_does_not_play_on_switching_on():
+    box = Box(ELEPHANT, on=False)
+    await box.events(TagOn("04AA"), ReaderStatus(False))
+    await box.switch(True)
+    assert box.music.calls == []
+
+
+async def test_a_box_restarted_while_off_ignores_figures_until_switched_on():
+    box = Box(ELEPHANT, on=False)
+    await box.events(TagOn("04AA"))
+    assert box.music.calls == []
+    await box.switch(True)
+    assert box.music.calls == [PLAY_ELEPHANT]
+
+
+async def test_a_lift_while_off_handled_after_switching_on_again_keeps_the_music_playing():
+    box = Box(ELEPHANT)
+    await box.events(TagOn("04AA"))
+    await box.switch(False)
+    box.on = True
+    await box.events(TagOff("04AA"), PowerChanged(True))
+    assert box.music.calls == [PLAY_ELEPHANT] and not box.controller.removal_pending
+
+
+async def test_a_figure_gone_before_the_queued_switch_does_not_play():
+    box = Box(ELEPHANT)
+    box.on = False
+    await box.events(TagOn("04AA"))
+    box.on = True
+    await box.events(TagOff("04AA"), PowerChanged(False), PowerChanged(True))
+    assert box.music.calls == []

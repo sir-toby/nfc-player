@@ -17,6 +17,7 @@ One `asyncio` process (`src/nfc_player/`):
 | `reader.py` | pyscard's `CardMonitor` + `ReaderMonitor` (threads) → `TagOn` / `TagOff` / `ReaderStatus` events. Reads only the UID (`FF CA 00 00 00`); switches the ACR1552U buzzer off on every reader that appears |
 | `tags.py` | `/data/tags.yaml`: UID → `type`, `uri`, `name`, `label`. Written by the link page, re-read when it changes on disk |
 | `player.py` | What an event does: tag on → play or resume, tag off → debounce, then save position + stop; different tag → swap at once; unknown tag → log only; queue update → follow the tag's content, see it end, detach the tag when the MA app takes over |
+| `power.py` | The [on/off switch](#on-and-off): the marker file `/data/switched-off`, `PowerChanged` events, presses dropped while off |
 | `state.py` | `/data/state.json`: position per music tag (and "ended" flags), written atomically on events only |
 | `music.py` | The MA WebSocket, reconnected with backoff; play/resume with repeat mode and autoplay off, stop, volume steps, track skips and audiobook chapter seeks, the queue position from the client's cache; the target queue's updates → `QueueChanged` events on the same queue as the reader's |
 | `detect.py` | What the link page would link: the target queue's state → content or refusal |
@@ -33,7 +34,7 @@ Environment variables; [`.env.example`](.env.example) lists them.
 | `MA_URL` | – (required) | Music Assistant WebSocket, e.g. `ws://<ma-host>:8095/ws` |
 | `MA_TOKEN` | – (required) | Long-lived token of the dedicated MA user |
 | `MA_PLAYER_ID` | – (required) | The one target player |
-| `NFC_PLAYER_DATA` | `/data` | Holds `tags.yaml`, `state.json` and `voice/` |
+| `NFC_PLAYER_DATA` | `/data` | Holds `tags.yaml`, `state.json`, `voice/` and, while [off](#on-and-off), `switched-off` |
 | `TAG_REMOVE_DEBOUNCE_SECONDS` | `2` | A tag lifted and put back within this time changes nothing. |
 | `RESUME_WINDOW_MINUTES` | `30` | A music tag placed again within this time resumes, later it starts over |
 | `ON_END_PLAYLIST` | `repeat` | What happens when a playlist runs out: `repeat` (MA repeat mode *all*) or `stop` (repeat *off*) |
@@ -95,6 +96,22 @@ Four buttons on a USB encoder that reports as a joystick (a "Zero Delay" arcade 
 - A missing or unplugged device is logged once and opened again every 2 s: replugging the encoder needs no restart. Without the device the service runs as before; `/health` shows `"buttons": false`.
 - The container needs the device and read access to it: `/dev/input` mounted (a directory, so the `by-id` link still works after a replug), the input major `13` in `device_cgroup_rules`, and `INPUT_GID` set to the host's `input` group (see [Running it](#running-it)).
 
+## On and off
+
+**Ausschalten** at the top of the [link page](#link-page) makes the box ignore the reader and the [buttons](#buttons). Whatever plays keeps playing; the page still sees the figure on the box and can link it.
+
+| | |
+|---|---|
+| Figure placed, swapped or lifted while off | Nothing changes |
+| Switched on (**Einschalten**), same figure still on the box | Playback continues, the figure works as before |
+| Switched on, figure lifted meanwhile | Its music plays on; the position saved is the one when it was lifted. Stop the music in the MA app, or place a figure and lift it |
+| Switched on, a linked figure placed or put back meanwhile | It plays, as if just placed; if its music still plays, that continues |
+| Other music started in the MA app, figure not touched since | The app's music continues, also after switching on |
+| The switch can't be stored (disk full, read-only) | The page shows an error and nothing changes |
+| Restart, deploy, power cut | It stays off: the empty file `switched-off` in the data directory marks it |
+
+`/health` keeps reporting the reader and the buttons as devices.
+
 ## Link page
 
 `http://<box>:8080/` on the LAN, made for a phone. No login, no playback control, no search: the Music Assistant app is the picker.
@@ -126,6 +143,7 @@ API (JSON; the page uses it, `curl` works too):
 | `POST /api/link` | `{"uid": "04…", "label": "optional"}`: links the tag on the reader to what the queue holds now. 409 if that tag is not on the box or the queue is refused |
 | `POST /api/rename` | `{"uid": "04…", "label": "…"}`; empty label removes it |
 | `POST /api/remove` | `{"uid": "04…"}` |
+| `POST /api/power` | `{"on": false}` or `{"on": true}`: [on/off](#on-and-off); `on` in `GET /api/state` shows it |
 | `POST /api/voice` | multipart: `uid`, `file`, optional `name` (default „Sprachnachricht“) and `label` (a new figure only). See [voice figures](#voice-figures) |
 | `GET /voice/<file>` | A stored message, for MA and the page's preview. Only names the service generated |
 
