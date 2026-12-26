@@ -1,4 +1,5 @@
 import logging
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,19 +27,21 @@ class Power:
     def switch(self, on: bool) -> None:
         if on == self._on:
             return
+        self._persist(on)
         self._on = on
         log.info("player switched %s", "on" if on else "off")
-        self._persist()
         self._on_change(PowerChanged(on))
 
-    def _persist(self) -> None:
+    def _persist(self, on: bool) -> None:
+        if on:
+            self._off_marker.unlink(missing_ok=True)
+        else:
+            self._off_marker.touch()
+        directory = os.open(self._off_marker.parent, os.O_RDONLY)
         try:
-            if self._on:
-                self._off_marker.unlink(missing_ok=True)
-            else:
-                self._off_marker.touch()
-        except OSError as err:
-            log.error("%s not updated, a restart forgets the switch: %s", self._off_marker, err)
+            os.fsync(directory)
+        finally:
+            os.close(directory)
 
 
 class ActionsWhileOn:

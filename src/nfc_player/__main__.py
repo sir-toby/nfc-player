@@ -51,7 +51,7 @@ async def run() -> None:
         debounce=settings.tag_remove_debounce_seconds,
         resume_window=settings.resume_window_minutes * 60,
         repeat_types=settings.repeat_types,
-        on=power.on,
+        is_on=lambda: power.on,
     )
     on_reader = OnReader()
 

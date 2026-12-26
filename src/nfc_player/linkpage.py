@@ -4,7 +4,6 @@
 - `GET /api/state`: the tag on the reader, what would be linked, a raw view of the queue fields
   the rule reads (to check it against a running MA), and the linked tags.
 - `POST /api/link`, `/api/rename`, `/api/remove`: JSON in, JSON out.
-- `POST /api/power`: switch the reader and the buttons on or off.
 - `POST /api/voice`: a voice message (multipart) for a tag; `GET /voice/<file>` serves it to MA
   and to the page's preview. Only with `VOICE_BASE_URL` set.
 
@@ -47,6 +46,7 @@ VOICE_NAME = "Sprachnachricht"  # the message name when the form gives none
 FIELD_MAX = 1024  # bytes of a text field in the voice form
 VOICE_OFF = "Sprachnachrichten sind nicht eingerichtet (VOICE_BASE_URL fehlt)."
 TOO_LARGE = f"Die Datei ist zu groß (höchstens {MAX_BYTES // 2**20} MB)."
+POWER_WRITE_FAILED = "Der Schalter konnte nicht gespeichert werden, es bleibt wie es war."
 VOICE_WRITE_FAILED = "Die Sprachnachricht konnte nicht gespeichert werden."
 
 
@@ -164,7 +164,11 @@ def add_link_page(
         on = body.get("on")
         if not isinstance(on, bool):
             raise BadRequest(400, "„on“ muss true oder false sein.")
-        power.switch(on)
+        try:
+            power.switch(on)
+        except OSError as err:
+            log.error("could not store the on/off switch: %s", err)
+            raise BadRequest(500, POWER_WRITE_FAILED) from None
         return {"on": power.on}
 
     def save_voice(fields: dict[str, str], upload: Upload) -> dict[str, Any]:
@@ -644,7 +648,7 @@ const TYPES = TYPE_NAMES_JSON;
 const MAX_BYTES = VOICE_MAX_BYTES;
 const $ = id => document.getElementById(id);
 const NO_ANSWER = 'Die Box antwortet nicht.';
-let state = null, busy = false;
+let state = null, busy = false, failedSwitch = null;
 // The tag, action and button a dialog was opened for: {uid, action, opener}.
 let dialogFor = null;
 // The last link answer {uid, uri, cls, text}: shown until the figure on the box or the
@@ -707,6 +711,9 @@ function render() {
   if (on && on.uid !== lastUid) {
     if (lastUid !== null) $('label').value = '';
     lastUid = on.uid;
+  }
+  if (failedSwitch && (failedSwitch.text === NO_ANSWER || failedSwitch.on === s.on)) {
+    showFailedSwitch(null);
   }
   $('switchOff').hidden = !s.on;
   $('offPanel').hidden = s.on;
@@ -1094,18 +1101,24 @@ for (const dialog of [renameDialog, removeDialog, voiceDialog]) {
   });
 }
 
+function showFailedSwitch(failed) {
+  failedSwitch = failed;
+  show('switchError', failed && failed.text, 'bad');
+}
 async function switchPower(on) {
   const pressed = $(on ? 'switchOn' : 'switchOff'), other = $(on ? 'switchOff' : 'switchOn');
   pressed.disabled = true;
   try {
     await post('api/power', {on});
-    show('switchError', '');
+    showFailedSwitch(null);
     await refresh();
   } catch (e) {
-    show('switchError', e.message, 'bad');
+    showFailedSwitch({on, text: e.message});
   }
   pressed.disabled = false;
-  (pressed.offsetParent ? pressed : other).focus();
+  if ([pressed, document.body].includes(document.activeElement)) {
+    (pressed.offsetParent ? pressed : other).focus();
+  }
 }
 $('switchOff').onclick = () => switchPower(false);
 $('switchOn').onclick = () => switchPower(true);

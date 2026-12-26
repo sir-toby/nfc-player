@@ -687,3 +687,13 @@ async def test_figures_can_be_linked_while_the_player_is_off(client, setup):
     setup[3].handle(TagOn("04AA"))
     await post(client, "/api/power", {"on": False})
     assert (await post(client, "/api/link", {"uid": "04AA"})).status == 200
+
+
+async def test_a_switch_that_cannot_be_stored_is_reported(client, tmp_path, monkeypatch):
+    def read_only(*args, **kwargs):
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr("pathlib.Path.touch", read_only)
+    response = await post(client, "/api/power", {"on": False})
+    assert response.status == 500 and "Schalter" in (await response.json())["error"]
+    assert (await (await client.get("/api/state")).json())["on"] is True

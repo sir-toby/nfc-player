@@ -39,11 +39,12 @@ def test_only_a_change_is_reported(marker):
     assert events == [PowerChanged(False), PowerChanged(True)]
 
 
-def test_an_unwritable_data_directory_still_switches(tmp_path, caplog):
-    power = Power(tmp_path / "missing" / "switched-off", lambda _: None)
-    power.switch(False)
-    assert not power.on
-    assert "a restart forgets the switch" in caplog.text
+def test_a_switch_that_cannot_be_stored_changes_nothing(tmp_path):
+    events = []
+    power = Power(tmp_path / "missing" / "switched-off", events.append)
+    with pytest.raises(OSError):
+        power.switch(False)
+    assert power.on and events == []
 
 
 async def test_presses_reach_the_music_only_while_on(marker):
