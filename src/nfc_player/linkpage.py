@@ -12,6 +12,7 @@ the reader and the queue; the client only names the UID it saw, which must still
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -33,6 +34,7 @@ from .detect import (
     read_queue,
 )
 from .music import NotConnectedError
+from .power import Power
 from .reader import Event, ReaderStatus, TagOff, TagOn
 from .tags import Tag, TagsError, TagStore, normalize_uid
 from .voice import MAX_BYTES, MEDIA_TYPES, NotAudio, TooLarge, Upload, VoiceFiles, file_of
@@ -45,6 +47,7 @@ VOICE_NAME = "Sprachnachricht"  # the message name when the form gives none
 FIELD_MAX = 1024  # bytes of a text field in the voice form
 VOICE_OFF = "Sprachnachrichten sind nicht eingerichtet (VOICE_BASE_URL fehlt)."
 TOO_LARGE = f"Die Datei ist zu groß (höchstens {MAX_BYTES // 2**20} MB)."
+POWER_WRITE_FAILED = "Der Schalter konnte nicht gespeichert werden, es bleibt wie es war."
 VOICE_WRITE_FAILED = "Die Sprachnachricht konnte nicht gespeichert werden."
 
 
@@ -88,6 +91,7 @@ def add_link_page(
     music: LinkMusic,
     on_reader: OnReader,
     reader_present: Callable[[], bool],
+    power: Power,
     voice: VoiceFiles | None = None,
 ) -> None:
     """`voice=None` (or no base URL) leaves voice messages out; files already there are kept."""
@@ -112,6 +116,7 @@ def add_link_page(
         uid = on_reader.uid
         tag = tags.get(uid) if uid else None
         body = {
+            "on": power.on,
             "ma_connected": music.connected,
             "voice": voice_on,
             "reader_present": reader_present(),
@@ -155,6 +160,17 @@ def add_link_page(
         log.info("removed tag %s", uid)
         delete_orphans()
         return {"removed": uid}
+
+    async def switch_power(_: web.Request, body: dict[str, Any]) -> dict[str, Any]:
+        on = body.get("on")
+        if not isinstance(on, bool):
+            raise BadRequest(400, "„on“ muss true oder false sein.")
+        try:
+            power.switch(on)
+        except OSError as err:
+            log.error("could not store the on/off switch: %s", err)
+            raise BadRequest(500, POWER_WRITE_FAILED) from None
+        return {"on": power.on}
 
     def save_voice(fields: dict[str, str], upload: Upload) -> dict[str, Any]:
         """Flow 1: the tag is on the box, whatever it was. Flow 2: it already is a voice tag."""
@@ -236,12 +252,14 @@ def add_link_page(
             )
         return web.json_response(scrub(result))
 
-    def post(handler: Handler) -> Callable[[web.Request], Awaitable[web.Response]]:
+    def post(
+        handler: Handler, *, locked: bool = True
+    ) -> Callable[[web.Request], Awaitable[web.Response]]:
         async def wrapped(request: web.Request) -> web.Response:
             async def run() -> dict[str, Any]:
                 _check_same_origin(request, "application/json")
                 body = await _json_body(request)
-                async with lock:
+                async with lock if locked else contextlib.nullcontext():
                     return await handler(request, body)
 
             return await answer(run)
@@ -253,6 +271,7 @@ def add_link_page(
     app.router.add_post("/api/link", post(link))
     app.router.add_post("/api/rename", post(rename))
     app.router.add_post("/api/remove", post(remove))
+    app.router.add_post("/api/power", post(switch_power, locked=False))
     app.router.add_post("/api/voice", upload_voice)
     app.router.add_get("/voice/{file}", voice_file)
     delete_orphans(temp_files=True)  # leftovers of a crash or a hand edit
@@ -445,7 +464,9 @@ margin-bottom:12px}
 h1,.title{font-size:21px;margin:0 0 2px}
 .title:focus{outline:none}
 .title:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#status{margin-bottom:12px}
+.top{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-bottom:12px}
+#offPanel p{margin:0 0 12px}
+#switchError:empty{display:none}
 .lbl{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);
 font-weight:600;margin:0 0 8px}
 .muted{color:var(--muted);font-size:14px}
@@ -519,8 +540,19 @@ dialog .audiobox p{margin:0}
 <body>
 <main>
 <section aria-labelledby="linkHeading">
-  <h1 id="linkHeading">Figur verknüpfen</h1>
-  <div class="muted" id="status">Wird geladen …</div>
+  <div class="top">
+    <div>
+      <h1 id="linkHeading">Figur verknüpfen</h1>
+      <div class="muted" id="status">Wird geladen …</div>
+    </div>
+    <button type="button" id="switchOff" hidden>Ausschalten</button>
+  </div>
+  <div id="switchError" role="alert"></div>
+  <div class="panel" id="offPanel" role="group" aria-labelledby="offTitle" hidden>
+    <div class="big" id="offTitle">Der Player ist aus</div>
+    <p class="muted">Figuren und Tasten bewirken nichts. Laufende Musik spielt weiter.</p>
+    <button type="button" class="primary" id="switchOn">Einschalten</button>
+  </div>
   <div class="panel" role="group" aria-labelledby="boxLbl">
     <h2 class="lbl" id="boxLbl">Auf der Box</h2>
     <div class="boxrow">
@@ -619,7 +651,9 @@ const TYPES = TYPE_NAMES_JSON;
 const MAX_BYTES = VOICE_MAX_BYTES;
 const $ = id => document.getElementById(id);
 const NO_ANSWER = 'Die Box antwortet nicht.';
-let state = null, busy = false;
+let state = null, busy = false, failedSwitch = null;
+let requestedState = 0, shownState = 0;
+const NO_ANSWER_SHOWN_MS = 5000;
 // The tag, action and button a dialog was opened for: {uid, action, opener}.
 let dialogFor = null;
 // The last link answer {uid, uri, cls, text}: shown until the figure on the box or the
@@ -683,6 +717,10 @@ function render() {
     if (lastUid !== null) $('label').value = '';
     lastUid = on.uid;
   }
+  if (failedSwitch && (failedSwitch.on === s.on || (failedSwitch.text === NO_ANSWER
+      && Date.now() - failedSwitch.at > NO_ANSWER_SHOWN_MS))) showFailedSwitch(null);
+  $('switchOff').hidden = !s.on;
+  $('offPanel').hidden = s.on;
   renderBox(on, tag);
   renderPlaying(s, d);
   if (result && (result.uid !== onUid || result.uri !== detUri)) result = null;
@@ -1067,6 +1105,28 @@ for (const dialog of [renameDialog, removeDialog, voiceDialog]) {
   });
 }
 
+function showFailedSwitch(failed) {
+  failedSwitch = failed;
+  show('switchError', failed && failed.text, 'bad');
+}
+async function switchPower(on) {
+  const pressed = $(on ? 'switchOn' : 'switchOff'), other = $(on ? 'switchOff' : 'switchOn');
+  pressed.disabled = true;
+  try {
+    await post('api/power', {on});
+    showFailedSwitch(null);
+    await refresh();
+  } catch (e) {
+    showFailedSwitch({on, text: e.message, at: Date.now()});
+  }
+  pressed.disabled = false;
+  if ([pressed, document.body].includes(document.activeElement)) {
+    (pressed.offsetParent ? pressed : other).focus();
+  }
+}
+$('switchOff').onclick = () => switchPower(false);
+$('switchOn').onclick = () => switchPower(true);
+
 $('link').onclick = async () => {
   const on = state && state.on_reader;
   if (!on || busy) return;
@@ -1099,12 +1159,16 @@ $('label').addEventListener('keydown', ev => {
 });
 
 async function refresh() {
+  const request = ++requestedState;
   try {
     const r = await fetch('api/state', {cache: 'no-store'});
-    state = await r.json();
+    const received = await r.json();
+    if (request < shownState) return;
+    shownState = request;
+    state = received;
     render();
   } catch (e) {
-    $('status').textContent = NO_ANSWER;
+    if (request >= shownState) $('status').textContent = NO_ANSWER;
   }
 }
 (async function poll() { await refresh(); setTimeout(poll, 1000); })();

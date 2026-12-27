@@ -15,6 +15,7 @@ from .health import TokenExpiry, create_app
 from .linkpage import OnReader, add_link_page
 from .music import MusicAssistant, QueueChanged
 from .player import Controller
+from .power import ActionsWhileOn, Power, PowerChanged
 from .reader import Event, Reader
 from .state import PositionStore
 from .tags import TagStore
@@ -33,7 +34,7 @@ async def run() -> None:
     settings = load_settings()
     loop = asyncio.get_running_loop()
     # Tag events and MA queue updates share one queue, so the controller sees them in order.
-    events: asyncio.Queue[Event | QueueChanged] = asyncio.Queue()
+    events: asyncio.Queue[Event | QueueChanged | PowerChanged] = asyncio.Queue()
 
     music = MusicAssistant(
         settings.ma_url,
@@ -42,6 +43,7 @@ async def run() -> None:
         on_queue_change=events.put_nowait,
     )
     tags = TagStore(settings.tags_file)  # one instance: a link is seen by the next tag at once
+    power = Power(settings.off_marker, events.put_nowait)
     controller = Controller(
         tags,
         music,
@@ -49,6 +51,7 @@ async def run() -> None:
         debounce=settings.tag_remove_debounce_seconds,
         resume_window=settings.resume_window_minutes * 60,
         repeat_types=settings.repeat_types,
+        is_on=lambda: power.on,
     )
     on_reader = OnReader()
 
@@ -61,7 +64,11 @@ async def run() -> None:
         loop.call_soon_threadsafe(received, event)
 
     reader = Reader(from_reader_thread)
-    buttons = Buttons(settings.buttons, settings.button_codes, music) if settings.buttons else None
+    buttons = (
+        Buttons(settings.buttons, settings.button_codes, ActionsWhileOn(music, power))
+        if settings.buttons
+        else None
+    )
 
     # No access log: the Docker healthcheck alone would write a line every 30 s to the SD card.
     token = TokenExpiry(settings.ma_token)
@@ -72,7 +79,7 @@ async def run() -> None:
         lambda: None if buttons is None else buttons.present,
     )
     voice = VoiceFiles(settings.data_dir, settings.voice_base_url)
-    add_link_page(app, tags, music, on_reader, lambda: reader.present, voice)
+    add_link_page(app, tags, music, on_reader, lambda: reader.present, power, voice)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", settings.http_port).start()
@@ -90,6 +97,8 @@ async def run() -> None:
             tasks.append(asyncio.create_task(buttons.run()))
         reader.start()
         log.info("nfc-player running, target player %s", settings.ma_player_id)
+        if not power.on:
+            log.info("reader and buttons are switched off on the link page")
         if buttons is None:
             log.info("NFC_PLAYER_BUTTONS not set: no buttons")
         if not voice.enabled:
