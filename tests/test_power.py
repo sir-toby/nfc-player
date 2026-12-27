@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 from nfc_player.power import ActionsWhileOn, Power, PowerChanged
@@ -59,3 +61,21 @@ async def test_presses_reach_the_music_only_while_on(marker):
     await buttons.volume_step(True)
     await buttons.skip(False)
     assert actions.calls == [("volume", True), ("skip", False)]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+@pytest.mark.parametrize("on", [True, False])
+def test_a_marker_that_cannot_be_synced_is_undone(tmp_path, on):
+    marker = tmp_path / "data" / "switched-off"
+    marker.parent.mkdir()
+    power = Power(marker, lambda _: None)
+    if on:
+        power.switch(False)
+    marker.parent.chmod(0o300)
+    try:
+        with pytest.raises(PermissionError):
+            power.switch(on)
+    finally:
+        marker.parent.chmod(0o700)
+    assert power.on is not on
+    assert Power(marker, lambda _: None).on is not on

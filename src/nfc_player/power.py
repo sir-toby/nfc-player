@@ -1,3 +1,4 @@
+import contextlib
 import logging
 import os
 from collections.abc import Callable
@@ -33,10 +34,21 @@ class Power:
         self._on_change(PowerChanged(on))
 
     def _persist(self, on: bool) -> None:
+        try:
+            self._mark(on)
+            self._sync_directory()
+        except OSError:
+            with contextlib.suppress(OSError):
+                self._mark(self._on)
+            raise
+
+    def _mark(self, on: bool) -> None:
         if on:
             self._off_marker.unlink(missing_ok=True)
         else:
             self._off_marker.touch()
+
+    def _sync_directory(self) -> None:
         directory = os.open(self._off_marker.parent, os.O_RDONLY)
         try:
             os.fsync(directory)

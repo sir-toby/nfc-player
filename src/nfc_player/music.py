@@ -225,6 +225,10 @@ class MusicAssistant:
         queue = self._require_client().player_queues.get(self.player_id)
         return queue is not None and queue.state == PlaybackState.PLAYING and _plays(queue, uri)
 
+    def playing_anything(self) -> bool:
+        queue = self._require_client().player_queues.get(self.player_id)
+        return queue is not None and queue.state == PlaybackState.PLAYING
+
     def position(self, uri: str) -> Position | None:
         """Where the queue is in `uri`, from the client's cached queue state.
 

@@ -60,6 +60,9 @@ class FakeMusic:
     def playing(self, uri: str) -> bool:
         return uri == self.now_playing
 
+    def playing_anything(self) -> bool:
+        return self.now_playing is not None
+
 
 class FakePositions:
     def __init__(self, **saved: TagPosition) -> None:
@@ -751,3 +754,31 @@ async def test_a_figure_gone_before_the_queued_switch_does_not_play():
     box.on = True
     await box.events(TagOff("04AA"), PowerChanged(False), PowerChanged(True))
     assert box.music.calls == []
+
+
+async def test_a_restart_while_off_does_not_let_the_figure_replace_other_music():
+    box = Box(ELEPHANT, on=False)
+    box.music.now_playing = FOREIGN
+    await box.events(TagOn("04AA"))
+    await box.switch(True)
+    assert box.music.calls == []
+    await box.events(TagOff("04AA"), TagOn("04AA"))
+    assert box.music.calls == [PLAY_ELEPHANT]
+
+
+async def test_a_reader_reconnected_while_off_does_not_let_the_figure_replace_other_music():
+    box = Box(ELEPHANT)
+    await box.events(TagOn("04AA"))
+    await box.switch(False)
+    box.music.now_playing = FOREIGN
+    await box.events(ReaderStatus(False), ReaderStatus(True), TagOn("04AA"))
+    await box.switch(True)
+    assert box.music.calls == [PLAY_ELEPHANT]
+
+
+async def test_a_queued_switch_on_does_not_play_once_switched_off_again():
+    box = Box(ELEPHANT, on=False)
+    await box.events(TagOn("04AA"), PowerChanged(True), PowerChanged(False))
+    assert box.music.calls == []
+    await box.switch(True)
+    assert box.music.calls == [PLAY_ELEPHANT]

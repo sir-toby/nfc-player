@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import pytest
@@ -689,11 +690,33 @@ async def test_figures_can_be_linked_while_the_player_is_off(client, setup):
     assert (await post(client, "/api/link", {"uid": "04AA"})).status == 200
 
 
-async def test_a_switch_that_cannot_be_stored_is_reported(client, tmp_path, monkeypatch):
-    def read_only(*args, **kwargs):
-        raise OSError("read-only file system")
+async def test_a_switch_that_cannot_be_stored_is_reported(tmp_path):
+    (tmp_path / "tags.yaml").write_text(TAGS)
+    app = create_app(lambda: 0.0, lambda: True, lambda: None)
+    power = powered(tmp_path / "missing")
+    store = TagStore(tmp_path / "tags.yaml")
+    add_link_page(app, store, FakeMusic(ma_queue()), OnReader(), lambda: True, power)
+    async with TestClient(TestServer(app)) as client:
+        response = await post(client, "/api/power", {"on": False})
+        assert response.status == 500 and "Schalter" in (await response.json())["error"]
+        assert (await (await client.get("/api/state")).json())["on"] is True
 
-    monkeypatch.setattr("pathlib.Path.touch", read_only)
-    response = await post(client, "/api/power", {"on": False})
-    assert response.status == 500 and "Schalter" in (await response.json())["error"]
-    assert (await (await client.get("/api/state")).json())["on"] is True
+
+async def test_the_switch_does_not_wait_for_a_link_waiting_on_ma(client, setup):
+    _, _, music, on_reader, _ = setup
+    on_reader.handle(TagOn("04AA"))
+    asked, answered = asyncio.Event(), asyncio.Event()
+    fetch = music.fetch_queue_items
+
+    async def slow_fetch(limit: int):
+        asked.set()
+        await answered.wait()
+        return await fetch(limit)
+
+    music.fetch_queue_items = slow_fetch
+    link = asyncio.create_task(post(client, "/api/link", {"uid": "04AA"}))
+    await asked.wait()
+    async with asyncio.timeout(2):
+        assert (await post(client, "/api/power", {"on": False})).status == 200
+    answered.set()
+    assert (await link).status == 200

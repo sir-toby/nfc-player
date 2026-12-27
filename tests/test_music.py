@@ -420,6 +420,22 @@ def test_playing_means_playing_the_tags_content(state, uri, expected):
     assert connected_ma(client).playing(uri) is expected
 
 
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        (queue(state=PlaybackState.PLAYING, sources=[]), True),
+        (queue(state=PlaybackState.PAUSED), False),
+        (queue(state=PlaybackState.IDLE), False),
+        (None, False),
+    ],
+)
+def test_playing_anything_is_about_the_queue_not_the_content(state, expected):
+    client = FakeClient()
+    if state is not None:
+        client.queues["pi4"] = state
+    assert connected_ma(client).playing_anything() is expected
+
+
 # Buttons (#7): volume and next/previous
 
 

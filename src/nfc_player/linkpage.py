@@ -12,6 +12,7 @@ the reader and the queue; the client only names the UID it saw, which must still
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -251,12 +252,14 @@ def add_link_page(
             )
         return web.json_response(scrub(result))
 
-    def post(handler: Handler) -> Callable[[web.Request], Awaitable[web.Response]]:
+    def post(
+        handler: Handler, *, locked: bool = True
+    ) -> Callable[[web.Request], Awaitable[web.Response]]:
         async def wrapped(request: web.Request) -> web.Response:
             async def run() -> dict[str, Any]:
                 _check_same_origin(request, "application/json")
                 body = await _json_body(request)
-                async with lock:
+                async with lock if locked else contextlib.nullcontext():
                     return await handler(request, body)
 
             return await answer(run)
@@ -268,7 +271,7 @@ def add_link_page(
     app.router.add_post("/api/link", post(link))
     app.router.add_post("/api/rename", post(rename))
     app.router.add_post("/api/remove", post(remove))
-    app.router.add_post("/api/power", post(switch_power))
+    app.router.add_post("/api/power", post(switch_power, locked=False))
     app.router.add_post("/api/voice", upload_voice)
     app.router.add_get("/voice/{file}", voice_file)
     delete_orphans(temp_files=True)  # leftovers of a crash or a hand edit
@@ -649,6 +652,8 @@ const MAX_BYTES = VOICE_MAX_BYTES;
 const $ = id => document.getElementById(id);
 const NO_ANSWER = 'Die Box antwortet nicht.';
 let state = null, busy = false, failedSwitch = null;
+let requestedState = 0, shownState = 0;
+const NO_ANSWER_SHOWN_MS = 5000;
 // The tag, action and button a dialog was opened for: {uid, action, opener}.
 let dialogFor = null;
 // The last link answer {uid, uri, cls, text}: shown until the figure on the box or the
@@ -712,9 +717,8 @@ function render() {
     if (lastUid !== null) $('label').value = '';
     lastUid = on.uid;
   }
-  if (failedSwitch && (failedSwitch.text === NO_ANSWER || failedSwitch.on === s.on)) {
-    showFailedSwitch(null);
-  }
+  if (failedSwitch && (failedSwitch.on === s.on || (failedSwitch.text === NO_ANSWER
+      && Date.now() - failedSwitch.at > NO_ANSWER_SHOWN_MS))) showFailedSwitch(null);
   $('switchOff').hidden = !s.on;
   $('offPanel').hidden = s.on;
   renderBox(on, tag);
@@ -1113,7 +1117,7 @@ async function switchPower(on) {
     showFailedSwitch(null);
     await refresh();
   } catch (e) {
-    showFailedSwitch({on, text: e.message});
+    showFailedSwitch({on, text: e.message, at: Date.now()});
   }
   pressed.disabled = false;
   if ([pressed, document.body].includes(document.activeElement)) {
@@ -1155,12 +1159,16 @@ $('label').addEventListener('keydown', ev => {
 });
 
 async function refresh() {
+  const request = ++requestedState;
   try {
     const r = await fetch('api/state', {cache: 'no-store'});
-    state = await r.json();
+    const received = await r.json();
+    if (request < shownState) return;
+    shownState = request;
+    state = received;
     render();
   } catch (e) {
-    $('status').textContent = NO_ANSWER;
+    if (request >= shownState) $('status').textContent = NO_ANSWER;
   }
 }
 (async function poll() { await refresh(); setTimeout(poll, 1000); })();

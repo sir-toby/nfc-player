@@ -105,8 +105,8 @@ Four buttons on a USB encoder that reports as a joystick (a "Zero Delay" arcade 
 | Figure placed, swapped or lifted while off | Nothing changes |
 | Switched on (**Einschalten**), same figure still on the box | Playback continues, the figure works as before |
 | Switched on, figure lifted meanwhile | Its music plays on; the position saved is the one when it was lifted. Stop the music in the MA app, or place a figure and lift it |
-| Switched on, a linked figure placed or put back meanwhile | It plays, as if just placed; if its music still plays, that continues |
-| Other music started in the MA app, figure not touched since | The app's music continues, also after switching on |
+| Switched on, a linked figure placed or put back meanwhile | Nothing playing: it starts, as if just placed. Its own music still playing: that continues. Other music playing, from the MA app or from the figure before: that continues; lift the figure and place it again to start it |
+| Switched on after a restart or a reader reconnect while off | The figure on the box counts as placed meanwhile |
 | The switch can't be stored (disk full, read-only) | The page shows an error and nothing changes |
 | Restart, deploy, power cut | It stays off: the empty file `switched-off` in the data directory marks it |
 

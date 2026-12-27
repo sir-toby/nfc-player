@@ -56,6 +56,7 @@ class Music(Protocol):
     async def stop(self) -> None: ...
     def position(self, uri: str) -> Position | None: ...
     def playing(self, uri: str) -> bool: ...
+    def playing_anything(self) -> bool: ...
 
 
 class Positions(Protocol):
@@ -157,9 +158,19 @@ class Controller:
 
     async def _switch_on(self) -> None:
         self._switched_on = True
+        if not self._is_on():
+            return
         placed, self._placed_while_off = self._placed_while_off, None
-        if placed is not None:
-            await self._tag_on(placed)
+        if placed is None:
+            return
+        if self._other_music_plays(placed):
+            log.info("tag %s was placed while off: other music plays, not starting it", placed)
+            return
+        await self._tag_on(placed)
+
+    def _other_music_plays(self, uid: str) -> bool:
+        tag = self._tags.get(uid)
+        return self._music.playing_anything() and (tag is None or not self._music.playing(tag.uri))
 
     def _forget_placed(self, uid: str) -> None:
         placed = self._placed_while_off
@@ -170,7 +181,7 @@ class Controller:
         self._cancel_pending()
         tag, self.current = self.current, None
         if tag is not None:
-            log.info("tag %s gone while off: %s plays on", tag.uid, tag.name)
+            log.info("tag %s let go: %s plays on", tag.uid, tag.name)
             self._save(tag)
 
     async def _tag_on(self, uid: str) -> None:
