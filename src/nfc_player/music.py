@@ -113,8 +113,8 @@ class MusicAssistant:
     ) -> None:
         """Replace the queue with `uri`; with `start`, continue at that item and second.
 
-        Resume is `play_media(replace)` + `play_index(index, seek_position)`: two commands that
-        work on every server schema. `play_media`'s own `start_position` needs schema 102 and is
+        Resume is `play_media(replace)` + `play_index(index, seek_position)`.
+        `play_media`'s own `start_position` needs schema 102 and is
         meant for audiobooks and episodes, and `start_item` wants a track id, not an index, so
         neither lands on index + position alone. `play_media` returns once the queue is filled,
         so the index exists when `play_index` follows; the first item may sound for a moment.
