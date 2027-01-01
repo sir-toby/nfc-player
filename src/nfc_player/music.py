@@ -129,11 +129,15 @@ class MusicAssistant:
         await self._prepare(client, repeat)
         if from_start and _schema(client) >= START_POSITION_SCHEMA:
             await client.player_queues.play_media(
-                queue_id=self.player_id, media=uri, option=QueueOption.REPLACE, start_position=0.0
+                queue_id=self.player_id,
+                media=uri,
+                option=QueueOption.REPLACE,
+                shuffle=False,
+                start_position=0.0,
             )
             return
         await client.player_queues.play_media(
-            queue_id=self.player_id, media=uri, option=QueueOption.REPLACE
+            queue_id=self.player_id, media=uri, option=QueueOption.REPLACE, shuffle=False
         )
         if from_start:
             await client.player_queues.play_index(self.player_id, 0, seek_position=0)

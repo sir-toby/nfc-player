@@ -49,6 +49,7 @@ class FakeClient:
         self.closed = asyncio.Event()
         self.disconnected = False
         self.calls: list[tuple] = []
+        self.shuffle_requests: list[bool | None] = []
         self.players = SimpleNamespace(
             get=lambda pid: object() if pid in players else None,
             volume_up=self._player_command("volume_up"),
@@ -100,7 +101,8 @@ class FakeClient:
     async def disconnect(self) -> None:
         self.disconnected = True
 
-    async def _play_media(self, queue_id, media, option, start_position=None):
+    async def _play_media(self, queue_id, media, option, shuffle=None, start_position=None):
+        self.shuffle_requests.append(shuffle)
         call = ("play_media", queue_id, media, option.value)
         self.calls.append(call if start_position is None else (*call, start_position))
 
@@ -298,6 +300,17 @@ async def test_autoplay_is_switched_off_for_tag_playback(schema, command):
     client.queues["pi4"] = queue(autoplay_enabled=True)
     await connected_ma(client).play("library://track/5")
     assert client.calls[0] == (command, "pi4", False)
+
+
+@pytest.mark.parametrize("schema", [130, 100])
+@pytest.mark.parametrize(
+    "options", [{}, {"start": Position(3, 61.7)}, {"from_start": True}], ids=str
+)
+async def test_every_tag_start_plays_in_order_even_if_the_queue_was_shuffled(schema, options):
+    client = FakeClient(schema=schema)
+    client.queues["pi4"] = queue(shuffle_enabled=True)
+    await connected_ma(client).play("library://playlist/12", **options)
+    assert client.shuffle_requests == [False]
 
 
 async def test_from_start_overrides_the_providers_resume_position():

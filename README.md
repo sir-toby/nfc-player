@@ -19,7 +19,7 @@ One `asyncio` process (`src/nfc_player/`):
 | `player.py` | What an event does: tag on → play or resume, tag off → debounce, then save position + stop; different tag → swap at once; unknown tag → log only; queue update → follow the tag's content, see it end, detach the tag when the MA app takes over |
 | `power.py` | The [on/off switch](#on-and-off): the marker file `/data/switched-off`, `PowerChanged` events, presses dropped while off |
 | `state.py` | `/data/state.json`: position per music tag (and "ended" flags), written atomically on events only |
-| `music.py` | The MA WebSocket, reconnected with backoff; play/resume with repeat mode and autoplay off, stop, volume steps, track skips and audiobook chapter seeks, the queue position from the client's cache; the target queue's updates → `QueueChanged` events on the same queue as the reader's |
+| `music.py` | The MA WebSocket, reconnected with backoff; play/resume with repeat mode, autoplay and shuffle off, stop, volume steps, track skips and audiobook chapter seeks, the queue position from the client's cache; the target queue's updates → `QueueChanged` events on the same queue as the reader's |
 | `detect.py` | What the link page would link: the target queue's state → content or refusal |
 | `linkpage.py` | The link page and its JSON API, on the same port as `/health` |
 | `voice.py` | Voice messages in `/data/voice/`: sniffing, atomic writes, deleting files no tag points to |
@@ -69,14 +69,16 @@ An older `cards.yaml` (the name before the rename) is not read; re-link the figu
 | `audiobook` | Played again; Audiobookshelf keeps the position |
 | `radio` | Played again (live) |
 | `voice` | Always from the start; nothing saved in `state.json`. Repeats per `ON_END_TRACK` |
-| Every start | The queue's repeat mode is set per `ON_END_*` (the MA app may have changed it), MA's autoplay ("don't stop the music") is switched off |
+| Every start | The queue's repeat mode is set per `ON_END_*` (the MA app may have changed it), MA's autoplay ("don't stop the music") and shuffle are switched off. Shuffle switched on in the MA app afterwards stays on until the next start |
 | Content ran out (`stop`) | Playback ends; the tag is still attached. Next placement starts at the top, a finished audiobook too (once, overriding Audiobookshelf's position at the end) |
 | Other music started in the MA app | Last action wins: the tag is detached. Its last position seen in the queue is saved; lifting it does nothing; placing it again resumes as usual. Pause, skip and volume from the app are simply adopted |
 | Unknown tag | Logged only. Not a swap: a pending debounce runs out and stops as usual |
 | Service starts (deploy, restart) with a tag on the reader | Tag events wait until MA is connected, then run in order. If MA still plays that tag's content, it is adopted without a command; otherwise it plays or resumes as usual |
 | Service stops within the debounce | The removal takes effect at once: position saved, then stop |
 
-Resume is `play_media(replace)` followed by `play_index(index, seek_position)`, so the first item may sound for a moment. With shuffle on in MA, the saved index points at a different item.
+Resume is `play_media(replace)` followed by `play_index(index, seek_position)`, so the first item may sound for a moment. The index counts in the playlist's own order. If shuffle was switched on in the MA app while the figure played, the saved index belongs to the shuffled order, so resuming can land on a different track.
+
+Shuffle is switched off with `play_media(shuffle=False)`, which needs an MA server with schema 51 or newer.
 
 ## Buttons
 
