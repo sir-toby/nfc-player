@@ -49,6 +49,7 @@ class FakeClient:
         self.closed = asyncio.Event()
         self.disconnected = False
         self.calls: list[tuple] = []
+        self.shuffle_requests: list[bool | None] = []
         self.players = SimpleNamespace(
             get=lambda pid: object() if pid in players else None,
             volume_up=self._player_command("volume_up"),
@@ -61,6 +62,7 @@ class FakeClient:
             seek=self._seek,
             stop=self._stop,
             repeat=self._record("repeat"),
+            shuffle=self._record("shuffle"),
             autoplay=self._record("autoplay"),
             dont_stop_the_music=self._record("dont_stop_the_music"),
             get=self.queues.get,
@@ -100,7 +102,8 @@ class FakeClient:
     async def disconnect(self) -> None:
         self.disconnected = True
 
-    async def _play_media(self, queue_id, media, option, start_position=None):
+    async def _play_media(self, queue_id, media, option, shuffle=None, start_position=None):
+        self.shuffle_requests.append(shuffle)
         call = ("play_media", queue_id, media, option.value)
         self.calls.append(call if start_position is None else (*call, start_position))
 
@@ -298,6 +301,44 @@ async def test_autoplay_is_switched_off_for_tag_playback(schema, command):
     client.queues["pi4"] = queue(autoplay_enabled=True)
     await connected_ma(client).play("library://track/5")
     assert client.calls[0] == (command, "pi4", False)
+
+
+@pytest.mark.parametrize("schema", [130, 100])
+@pytest.mark.parametrize(
+    "options", [{}, {"start": Position(3, 61.7)}, {"from_start": True}], ids=str
+)
+async def test_every_tag_start_plays_in_order_even_if_the_queue_was_shuffled(schema, options):
+    client = FakeClient(schema=schema)
+    client.queues["pi4"] = queue(shuffle_enabled=True)
+    await connected_ma(client).play("library://playlist/12", **options)
+    assert client.shuffle_requests == [False]
+
+
+async def test_shuffle_switched_on_in_the_app_stays_on_until_the_next_tag_start():
+    client = FakeClient()
+    client.queues["pi4"] = queue(state=PlaybackState.PLAYING)
+    updates: list[QueueChanged] = []
+    ma = MusicAssistant(
+        "ws://ma/ws", "t", "pi4", client_factory=lambda *a: client, on_queue_change=updates.append
+    )
+    connection = asyncio.create_task(ma._connect_once(None))
+    await until_connected(ma)
+    await ma.play("library://playlist/12")
+    client.calls.clear()
+    client.shuffle_requests.clear()
+    updates.clear()
+
+    client.queues["pi4"] = queue(state=PlaybackState.PLAYING, shuffle_enabled=True)
+    client.emit(EventType.QUEUE_UPDATED)
+    await asyncio.sleep(0)
+    assert len(updates) == 1
+    assert client.calls == []
+
+    await ma.play("library://playlist/12")
+    assert client.shuffle_requests == [False]
+
+    client.closed.set()
+    await connection
 
 
 async def test_from_start_overrides_the_providers_resume_position():
